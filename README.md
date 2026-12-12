@@ -1,5 +1,10 @@
 # CellSmith
 
+[![PyPI version](https://img.shields.io/pypi/v/cellsmith)](https://pypi.org/project/cellsmith/)
+[![Python versions](https://img.shields.io/pypi/pyversions/cellsmith)](https://pypi.org/project/cellsmith/)
+[![License: MIT](https://img.shields.io/pypi/l/cellsmith)](https://github.com/michaelreid2021-ghost/CellSmith/blob/main/LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/michaelreid2021-ghost/CellSmith/ci.yml?branch=main&label=CI)](https://github.com/michaelreid2021-ghost/CellSmith/actions/workflows/ci.yml)
+
 **AST-native code slicing, fail-closed transactional patching, and workspace-confined testing for LLM coding workflows—over CLI or MCP.**
 
 Standard coding agents waste context reading whole files and burn turns repairing fragile search-and-replace diffs. CellSmith replaces raw file dumps and brittle hunks with deterministic, AST-derived cell boundaries, call-graph context slicing, and an official MCP server that keeps every read, write, and test strictly inside your workspace root.
@@ -35,26 +40,37 @@ CellSmith infers comment syntax, headers, AST cell extraction, syntax gates, and
 
 ## Installation
 
-Requires Python 3.10+. Native Tree-sitter grammars and the official MCP stdio server are included by default.
+Requires Python 3.10+. Native Tree-sitter grammars and the MCP stdio server are included.
+
+MCP clients can start the server without a separate install:
 
 ```bash
-# Zero-install MCP server via uvx (recommended for MCP clients)
 uvx cellsmith mcp --root /path/to/repo
-
-# Install globally as a CLI + MCP tool
-uv tool install cellsmith
-# or: pip install cellsmith
 ```
 
-For local development:
+Install the CLI and the `cellsmith-mcp` console script with any of:
 
 ```bash
-git clone https://github.com/michaelreid2021-ghost/CellSmith.git
-cd CellSmith
-uv pip install -e ".[dev]"
+uv tool install cellsmith
+pipx install cellsmith
+pip install cellsmith
 ```
 
-`pip install -e ".[dev]"` works the same way. Older instructions that install the `mcp` extra (`pip install cellsmith[mcp]`) still succeed; that extra is empty because the MCP SDK is already a core dependency.
+### Upgrading
+
+```bash
+uv tool upgrade cellsmith
+# If a previous copy was installed from a local checkout:
+uv tool install --force cellsmith
+
+pipx upgrade cellsmith
+pip install -U cellsmith
+
+# uvx caches the package; refresh it before the next run
+uvx --refresh cellsmith status
+```
+
+`cellsmith status` prints the installed version (`available cellsmith` plus the version string).
 
 ---
 
@@ -91,7 +107,7 @@ cellsmith mcp --root /path/to/repo
 }
 ```
 
-If CellSmith is already installed (`uv tool install cellsmith` or `pip install cellsmith`), point the client at the console script instead:
+If CellSmith is already installed (`uv tool install`, `pipx install`, or `pip install`), point the client at the console script instead:
 
 ```json
 {
@@ -345,6 +361,19 @@ tests/
 ├── test_polyglot_and_mcp.py  # LanguageSpec polyglot, cellsmith_test, cellsmith_batch, fail-closed tests
 └── test_release_metadata.py  # version alignment across pyproject, package, and server.json
 ```
+
+## Development
+
+To contribute, clone the repository and install an editable copy with the test tools:
+
+```bash
+git clone https://github.com/michaelreid2021-ghost/CellSmith.git
+cd CellSmith
+uv pip install -e ".[dev]"
+pytest
+```
+
+`pip install -e ".[dev]"` works the same way. `pip install cellsmith[mcp]` still succeeds; the `mcp` extra installs nothing further because the MCP SDK is already a dependency of the package.
 
 ## License
 
