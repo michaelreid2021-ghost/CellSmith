@@ -12,7 +12,7 @@ Standard coding agents waste context reading whole files and burn turns repairin
 * **Cohesive multi-file transactions:** Batch `CELL_PATCH`, `CELL_CREATE`, `FILE_CREATE`, `REPLACE`, `FILE_MOVE`, `FILE_DELETE`, and `ARCHIVE` across languages in a single payload—backed by immutable pre-flight snapshots, AST syntax checks, automatic re-annotation, and one-command selective rollback.
 * **Dynamic context slicing (`cellsmith read`):** Render full code along the execution trace, signature+docstring skeletons one hop out, and one-line summaries in the far background—bounded strictly at cell boundaries.
 * **Workspace-confined execution (`cellsmith_test`):** Run `pytest`, `tsc`, `vitest`, `jest`, `cargo`, `go`, `maven`, and `gradle` with `shell=False` and every path/flag validated against the pinned workspace root—no unrestricted bash required.
-* **Chain-aware batching (`cellsmith_batch`):** Collapse multi-cell reads, `survey -> read` discovery, `patch -> test` verification, and `@focal_trace` repro loops into single turns with automatic read fusion and short-circuiting.
+* **Chain-aware batching (`cellsmith_batch`):** Collapse multi-cell reads, `survey` → `read` discovery, `patch` → `test` verification, and `@focal_trace` repro loops into single turns with automatic read fusion and short-circuiting.
 * **Fail-closed by default:** Missing changelogs, missing/empty/marker-only `code_content`, ambiguous targets, path escapes, and syntax errors are rejected before touching disk.
 
 ---
@@ -46,7 +46,6 @@ uv pip install -e .
 
 # With official MCP stdio server
 uv pip install -e ".[mcp]"
-
 ```
 
 (`pip install -e ".[mcp]"` works identically.)
@@ -59,13 +58,12 @@ Start the workspace-pinned stdio server via `cellsmith mcp` or the standalone `c
 
 ```bash
 cellsmith mcp --root /path/to/repo
-
 ```
 
 ### Server Flags
 
 | Flag | Default | Purpose |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | `--root PATH` | `.` | Workspace root pinned for all file, read, patch, and test operations |
 | `--tools-config PATH` | bundled `tools.yaml` | Override MCP tool/resource schemas externally |
 | `--smoke-test-cmd CMD` | `None` | Optional command run automatically after clean patches |
@@ -85,19 +83,18 @@ cellsmith mcp --root /path/to/repo
     }
   }
 }
-
 ```
 
-Pair the server with the laconic agent protocol in [`skill_cellsmith_mcp.md`](https://www.google.com/search?q=skill_cellsmith_mcp.md) as a project instruction or system skill.
+Pair the server with the laconic agent protocol in [skill_cellsmith_mcp.md](./skill_cellsmith_mcp.md) as a project instruction or system skill. If you paste a compact rule directly into a system prompt: cold-start with `cellsmith_survey` (`start_cells` or `tree`), inspect targets via `cell_list` and `cellsmith_read`, batch cohesive edits into `cellsmith_patch`, and trust `STATUS: 200 OK` without re-reading patched files.
 
 ### MCP Tools & Resources
 
 | Tool | Role |
-| --- | --- |
+| :--- | :--- |
 | `cellsmith_survey` | Workspace orientation without whole-file reads (`start_cells`, `tree`, `cell_list`, `raw_file`) |
 | `cellsmith_read` | Dynamic-resolution call-graph slice (`full` trace + `AST` skeletons + `laconic` background) |
 | `cellsmith_patch` | Fail-closed transactional multi-file patching with mandatory changelog and smoke checks |
-| `cellsmith_test` | Shell-free, workspace-confined test/typecheck runner (`auto|pytest|tsc|vitest|jest|cargo|go|maven|gradle`) |
+| `cellsmith_test` | Shell-free, workspace-confined test/typecheck runner (`auto`, `pytest`, `tsc`, `vitest`, `jest`, `cargo`, `go`, `maven`, `gradle`) |
 | `cellsmith_batch` | Ordered multi-op execution (up to 32 ops) with consecutive-read fusion and short-circuiting |
 | `cellsmith_rollback` | Idempotent full or per-file (`targets`) rollback from immutable pre-flight baselines |
 | `cellsmith_annotate` | Force re-annotation with language-native pointer headers + refresh `CELLSMITH_PATCH_SCHEMA.md` |
@@ -109,7 +106,7 @@ Pair the server with the laconic agent protocol in [`skill_cellsmith_mcp.md`](ht
 ### MCP Status Contract
 
 | Status | Meaning |
-| --- | --- |
+| :--- | :--- |
 | `STATUS: 200 OK` | Patch written, AST-verified, re-annotated, and smoke checks passed (or test exited 0). Trust it—no need to re-read patched files. |
 | `STATUS: 200 FAILED` / `NO_TESTS` | Normal test/typecheck failure or 0 collected tests (feedback, not a broken tool call). |
 | `STATUS: 207 PARTIAL` | Earlier OK revisions persisted; an error halted remaining revisions on **that file only** (or remaining batch ops). Re-emit only failed + skipped ops. |
@@ -117,22 +114,27 @@ Pair the server with the laconic agent protocol in [`skill_cellsmith_mcp.md`](ht
 | `STATUS: 404 NOT FOUND` | Unknown cell entry, patch filename, or tool. Re-run `cell_list` / `cellsmith_status`. |
 | `STATUS: 409 AMBIGUOUS` | Nothing written. Duplicate or ambiguous marker/anchor—specify exact ID or run `cellsmith_annotate`. |
 
+> **Inferred `append_after` notice:** When `CELL_CREATE` resolves a partial `append_after` anchor (assumed `:end` or unique substring match), the tool emits an inline notice naming the resolved marker and the exact `cellsmith_rollback(patch_name='<filed>', targets=['<file>'])` handle so the agent can immediately revert and resend if placement was unintended.
+
 ---
 
 ## CLI Quick Start
 
 ```bash
-# Annotate with full embedded headers (for standalone chat/file paste)
+# Cold-start orientation sequence (start_cells -> cell_list -> focused slice)
+cellsmith read --list-start-cell .
+cellsmith read --get-cell-list src/app.py .
+cellsmith read --entry "src/app.py:func:main:start" --trace-depth 2 .
+
+# Project tree and non-code file inspection
+cellsmith read --tree .
+cellsmith read --get-file-contents pyproject.toml .
+
+# Annotate with full embedded headers (standalone chat/file paste)
 cellsmith annotate src/
 
 # Annotate for agents (short pointer headers + single root CELLSMITH_PATCH_SCHEMA.md)
 cellsmith annotate-agent .
-
-# Orient and slice without cat/ls/find
-cellsmith read --list-start-cell .
-cellsmith read --tree .
-cellsmith read --get-cell-list src/app.py .
-cellsmith read --entry "src/app.py:func:main:start" --trace-depth 2 .
 
 # Apply a patch (with optional telemetry or custom smoke command)
 cellsmith patch patch.json .
@@ -149,7 +151,6 @@ cellsmith strip . -y
 # Probe installation or list workflow adaptors
 cellsmith status
 cellsmith adaptors
-
 ```
 
 ---
@@ -186,13 +187,12 @@ Every patch payload requires `revisions` and at least one `changelog` entry:
     }
   ]
 }
-
 ```
 
 ### Revision Types
 
 | Type | Required Fields | Notes |
-| --- | --- | --- |
+| :--- | :--- | :--- |
 | `CELL_PATCH` | `filename`, `cell_id`, `code_content` | Replaces one cell. Bare IDs or filename-prefixed IDs both work; bounding markers and comment prefixes (`#` vs `//`) auto-align. |
 | `CELL_CREATE` | `filename`, `code_content` | Plain unmarked code. Optional `append_after` assumes `:end` when omitted (`imports` → `imports:end`), resolves unique partial anchors with a rollback hint, and fails closed (`409`) on ambiguity. |
 | `FILE_CREATE` | `filename`, `code_content` | Creates a new file (plain unmarked source; empty allowed only for `__init__.py`, `.gitkeep`, `py.typed`). |
@@ -205,6 +205,7 @@ Every patch payload requires `revisions` and at least one `changelog` entry:
 
 * **Changelog gate:** `change_type` must be one of `new_feature`, `correcting_implementation`, `bug_fix`, `refactor`, `schema_migration` with a non-empty affirmative `summary`. Accepted entries append to `CHANGELOG.cellsmith.jsonl`.
 * **Preflight content gate:** Code-bearing revisions missing `code_content`, passing non-strings, or containing only empty/marker lines abort before any disk write.
+* **Partial `append_after` recovery notice:** When a partial `append_after` match is inferred, CellSmith prints the resolved marker plus the exact `cellsmith_rollback` handle; ambiguous partial matches fail closed before writing (`409 AMBIGUOUS` / exit `4`).
 * **Automatic smoke verification:** Clean Python patches automatically run `python <file> --help` on touched CLI scripts (and optional `--smoke-test` commands).
 * **CLI exit codes (`cellsmith patch`):** `0` all OK, `1` missing/invalid JSON, `2` changelog/preflight rejected (nothing written), `3` partial failure, `4` ambiguous marker/anchor (nothing written).
 
@@ -228,7 +229,6 @@ Compile a call-graph slice instead of dumping files:
     "include_files": ["pyproject.toml"]
   }
 }
-
 ```
 
 * `trace_type` controls edge width: `linear`, `branching` (`if`/`try`/`match`), `loops` (`for`/`while`/comprehensions), or `all`.
@@ -247,7 +247,6 @@ cellsmith patch patch.json . --trace    # patch + inject @focal_trace above :sta
 pytest tests/test_repro.py -q           # execute reproducer
 cat .agents/logs/focal_session.jsonl    # inspect JSONL trace records (secrets auto-redacted)
 cellsmith finalize .                    # strip all @focal_trace decorators and imports
-
 ```
 
 Over MCP, the entire repro loop runs in one `cellsmith_batch` call (`patch(telemetry=true)` → `test` → `telemetry(read_logs)` → `telemetry(finalize)`), and trailing `telemetry` steps still execute even when `test` fails.
@@ -265,7 +264,6 @@ cellsmith logic-app pack workflows/my_flow playbook.out.json
 
 # Annotate workflow YAML nodes and write DAG skill doc
 cellsmith annotate-node workflows/my_flow
-
 ```
 
 Use `SPLICE_NODE` in a patch payload to insert steps mid-workflow—CellSmith shifts subsequent numeric prefixes, rewires `runAfter` dependencies, verifies acyclicity via Kahn's algorithm, and records the operation for `cellsmith rollback`.
@@ -282,7 +280,6 @@ Use `SPLICE_NODE` in a patch payload to insert steps mid-workflow—CellSmith sh
 └── transactions/             # immutable rollback manifests (full or --targets)
 .agents/                      # ephemeral @focal_trace runtime + focal_session.jsonl
 CHANGELOG.cellsmith.jsonl     # append-only structured change log at repo root
-
 ```
 
 `.cellsmith/` and `.agents/` are automatically added to `.gitignore`.
@@ -308,6 +305,7 @@ src/cellsmith/
 ├── registry.py               # workflow adaptor discovery
 ├── constants.py              # supported suffixes, valid change types, template loaders
 ├── mcp/
+│   ├── __init__.py           # MCP package marker
 │   ├── server.py             # CellSmithMCPServer (SDK v1/v2), cellsmith_test, cellsmith_batch
 │   ├── resources.py          # read-only MCP resource providers
 │   └── tools.yaml            # externalized YAML MCP tool/resource schemas
@@ -326,12 +324,8 @@ src/cellsmith/
 tests/
 ├── test_cellsmith_stress.py  # core annotation, patching, rollback, DAG, and MCP stress tests
 └── test_polyglot_and_mcp.py  # LanguageSpec polyglot, cellsmith_test, cellsmith_batch, fail-closed tests
-
 ```
 
 ## License
 
 MIT
-
-```
-
