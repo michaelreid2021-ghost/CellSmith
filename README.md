@@ -35,20 +35,26 @@ CellSmith infers comment syntax, headers, AST cell extraction, syntax gates, and
 
 ## Installation
 
-Requires Python 3.10+. Tree-sitter grammars install natively by default; add the `[mcp]` extra for the MCP stdio server.
+Requires Python 3.10+. Native Tree-sitter grammars and the official MCP stdio server are included by default.
 
 ```bash
-git clone [https://github.com/michaelreid2021-ghost/CellSmith.git](https://github.com/michaelreid2021-ghost/CellSmith.git)
-cd CellSmith
+# Zero-install MCP server via uvx (recommended for MCP clients)
+uvx cellsmith mcp --root /path/to/repo
 
-# CLI + native polyglot Tree-sitter grammars
-uv pip install -e .
-
-# With official MCP stdio server
-uv pip install -e ".[mcp]"
+# Install globally as a CLI + MCP tool
+uv tool install cellsmith
+# or: pip install cellsmith
 ```
 
-(`pip install -e ".[mcp]"` works identically.)
+For local development:
+
+```bash
+git clone https://github.com/michaelreid2021-ghost/CellSmith.git
+cd CellSmith
+uv pip install -e ".[dev]"
+```
+
+`pip install -e ".[dev]"` works the same way. Older instructions that install the `mcp` extra (`pip install cellsmith[mcp]`) still succeed; that extra is empty because the MCP SDK is already a core dependency.
 
 ---
 
@@ -78,6 +84,19 @@ cellsmith mcp --root /path/to/repo
 {
   "mcpServers": {
     "cellsmith": {
+      "command": "uvx",
+      "args": ["cellsmith", "mcp", "--root", "/path/to/your/project"]
+    }
+  }
+}
+```
+
+If CellSmith is already installed (`uv tool install cellsmith` or `pip install cellsmith`), point the client at the console script instead:
+
+```json
+{
+  "mcpServers": {
+    "cellsmith": {
       "command": "cellsmith-mcp",
       "args": ["--root", "/path/to/your/project"]
     }
@@ -85,7 +104,7 @@ cellsmith mcp --root /path/to/repo
 }
 ```
 
-Pair the server with the laconic agent protocol in [skill_cellsmith_mcp.md](./skill_cellsmith_mcp.md) as a project instruction or system skill. If you paste a compact rule directly into a system prompt: cold-start with `cellsmith_survey` (`start_cells` or `tree`), inspect targets via `cell_list` and `cellsmith_read`, batch cohesive edits into `cellsmith_patch`, and trust `STATUS: 200 OK` without re-reading patched files.
+Pair the server with the laconic agent protocol in [skill_cellsmith_mcp.md](https://github.com/michaelreid2021-ghost/CellSmith/blob/main/skill_cellsmith_mcp.md) as a project instruction or system skill. If you paste a compact rule directly into a system prompt: cold-start with `cellsmith_survey` (`start_cells` or `tree`), inspect targets via `cell_list` and `cellsmith_read`, batch cohesive edits into `cellsmith_patch`, and trust `STATUS: 200 OK` without re-reading patched files.
 
 ### MCP Tools & Resources
 
@@ -323,9 +342,12 @@ src/cellsmith/
 
 tests/
 ├── test_cellsmith_stress.py  # core annotation, patching, rollback, DAG, and MCP stress tests
-└── test_polyglot_and_mcp.py  # LanguageSpec polyglot, cellsmith_test, cellsmith_batch, fail-closed tests
+├── test_polyglot_and_mcp.py  # LanguageSpec polyglot, cellsmith_test, cellsmith_batch, fail-closed tests
+└── test_release_metadata.py  # version alignment across pyproject, package, and server.json
 ```
 
 ## License
 
-MIT
+MIT. Release notes: [CHANGELOG.md](https://github.com/michaelreid2021-ghost/CellSmith/blob/main/CHANGELOG.md).
+
+<!-- mcp-name: io.github.michaelreid2021-ghost/cellsmith -->

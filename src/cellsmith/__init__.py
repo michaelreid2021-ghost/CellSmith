@@ -18,7 +18,7 @@ It parses the AST, injects non-destructive Jupyter-style markers, validates patc
 manages versioned backups, and supports one-command rollback.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.3"
 # %% [module:init:end]
 
 # %% [imports:start]

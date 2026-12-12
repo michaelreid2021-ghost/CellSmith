@@ -1048,7 +1048,7 @@ def build_mcp_app(engine: CellSmithMCPServer):
     except ImportError as err:
         raise RuntimeError(
             "The official MCP Python SDK is required. "
-            "Install it with: uv pip install -e '.[mcp]' (or pip install mcp)"
+            "It is a core dependency of cellsmith (mcp>=1.2.0); reinstall the package if it is missing."
         ) from err
 
     init_params = inspect.signature(Server.__init__).parameters
@@ -1168,7 +1168,7 @@ async def _run_stdio(engine: CellSmithMCPServer) -> None:
     except ImportError as err:
         raise RuntimeError(
             "The official MCP Python SDK is required. "
-            "Install it with: uv pip install -e '.[mcp]' (or pip install mcp)"
+            "It is a core dependency of cellsmith (mcp>=1.2.0); reinstall the package if it is missing."
         ) from err
 
     app = build_mcp_app(engine)

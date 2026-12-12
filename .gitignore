@@ -227,7 +227,10 @@ __marimo__/
 .DS_Store
 **/.DS_Store
 .cellsmith/
+.cellsmith-restore/
+# Scratch dumps. Package templates are shipped data and must stay visible to git and hatch.
 *.txt
+!src/cellsmith/templates/*.txt
 compiled_playbook*.json
 patch
 CHANGELOG.cellsmith.jsonl
