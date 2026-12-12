@@ -78,7 +78,8 @@ jobs:
           ):
               text = load_template(name)
               assert text.strip(), name
+          import cellsmith
           cfg = load_mcp_config()
           assert cfg.get("tools"), "tools.yaml did not load tool definitions"
-          print("wheel import ok", ver)
+          print("wheel import ok", cellsmith.__version__)
           '
