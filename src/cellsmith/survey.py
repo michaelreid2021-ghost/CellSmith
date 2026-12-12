@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/survey.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
 """Project orientation tools for the `read` subcommand.
 
@@ -36,14 +38,13 @@ from typing import Dict, List, Optional, Tuple
 
 from cellsmith.annotator import plan_insertions
 from cellsmith.constants import SUPPORTED_SUFFIXES
-from cellsmith.files import build_ignore_spec, load_ignore_spec, strip_lines
+from cellsmith.files import load_ignore_spec, strip_lines
+from cellsmith.languages import get_language_spec
 from cellsmith.reader.graph import _cell_spans
 from cellsmith.workspace import support_root
 # %% [imports:end]
 
-# Candidate ranks, lowest first: the closer a declaration is to "this is
-# what runs", the more probable the entry point.
-# %% [module:init:2:start]
+# %% [module:init:2:start][comment:Candidate ranks, lowest first: the closer a declaration is to "this is\nwhat runs", the more probable the entry point.]
 RANK_PYPROJECT_SCRIPT = 0
 RANK_DOCKERFILE = 1
 RANK_SETUP_SCRIPT = 1
@@ -61,8 +62,9 @@ _DOCKER_INSTR_RE = re.compile(r"^(ENTRYPOINT|CMD)\b\s*(.*)$", re.IGNORECASE)
 # %% [module:init:2:end]
 
 
-@dataclass(frozen=True)
 # %% [class:_EntryCandidate:start]
+# %% [class_header:_EntryCandidate:start]
+@dataclass(frozen=True)
 class _EntryCandidate:
     """One probable entry point, with the manifest that declared it."""
 
@@ -71,6 +73,7 @@ class _EntryCandidate:
     cell: Optional[str]
     source: str
     note: str = ""
+# %% [class_header:_EntryCandidate:end]
 # %% [class:_EntryCandidate:end]
 
 
@@ -299,8 +302,8 @@ def _file_cells(filepath: Path) -> Optional[Tuple[List[str], List[Tuple[str, int
         return None
     lines = strip_lines(raw.splitlines(keepends=True))
     try:
-        spans = _cell_spans(plan_insertions(lines, filepath.suffix))
-    except SyntaxError:
+        spans = _cell_spans(plan_insertions(lines, filepath.suffix.lower()))
+    except (SyntaxError, RuntimeError):
         return None
     return lines, spans
 # %% [func:_file_cells:end]
@@ -310,19 +313,21 @@ def _file_cells(filepath: Path) -> Optional[Tuple[List[str], List[Tuple[str, int
 def _entry_cell_for_file(filepath: Path) -> Optional[str]:
     """The cell an agent should enter this file through.
 
-    The `__main__` guard when present; otherwise the first module-level
-    cluster that actually calls something; otherwise the first definition
-    cell (a docstring-only init cluster has no edges to trace); otherwise
-    the first init cell.
+    For Python: `__main__` guard, then first calling module cluster, then first
+    definition cell. For tree-sitter languages: `func:main`/`func:App`/`func:default`,
+    then first non-imports definition cell.
     """
     got = _file_cells(filepath)
     if got is None:
         return None
     lines, spans = got
     ids = [cid for cid, _, _ in spans]
+    ext = filepath.suffix.lower()
+
     if "module:main_guard" in ids:
         return "module:main_guard"
-    if filepath.suffix == ".py":
+
+    if ext == ".py":
         try:
             tree = ast.parse("".join(lines))
         except SyntaxError:
@@ -336,14 +341,23 @@ def _entry_cell_for_file(filepath: Path) -> Optional[str]:
                 for cid, start, end in spans:
                     if start <= stmt.lineno < end and cid.startswith("module:"):
                         return cid
-    init_cell = next((cid for cid in ids if cid.startswith("module:init")), None)
-    if init_cell:
-        def_cell = next(
-            (cid for cid in ids if cid.startswith(("func:", "method:", "class:"))),
-            None,
-        )
-        return def_cell or init_cell
-    return ids[0] if ids else None
+        init_cell = next((cid for cid in ids if cid.startswith("module:init")), None)
+        if init_cell:
+            def_cell = next(
+                (cid for cid in ids if cid.startswith(("func:", "method:", "class:"))),
+                None,
+            )
+            return def_cell or init_cell
+        return ids[0] if ids else None
+
+    if ext in (".yaml", ".yml"):
+        return ids[0] if ids else None
+
+    for preferred in ("func:main", "func:App", "func:default", "method:Main.main"):
+        if preferred in ids:
+            return preferred
+    non_import = next((cid for cid in ids if not cid.startswith("imports")), None)
+    return non_import or (ids[0] if ids else None)
 # %% [func:_entry_cell_for_file:end]
 
 
@@ -396,6 +410,68 @@ def _candidate_from_target(rank: int, source: str, target: str, root: Path) -> _
         return _EntryCandidate(rank, f"{rel}:{cell}", source)
     return _EntryCandidate(rank, None, source, f"{rel} yielded no cells")
 # %% [func:_candidate_from_target:end]
+
+# %% [func:_polyglot_start_candidates:start]
+def _polyglot_start_candidates(root: Path) -> List[_EntryCandidate]:
+    """Discover probable entry-point cells from package.json, Cargo.toml, and go.mod."""
+    found: List[_EntryCandidate] = []
+    seen_paths: set[Path] = set()
+
+    # %% [func:_polyglot_start_candidates._add_file:start]
+    def _add_file(rank: int, filepath: Path, source: str) -> None:
+        resolved = filepath.resolve()
+        if resolved in seen_paths or not resolved.is_file():
+            return
+        if resolved.suffix.lower() not in SUPPORTED_SUFFIXES:
+            return
+        seen_paths.add(resolved)
+        try:
+            rel = resolved.relative_to(root).as_posix()
+        except ValueError:
+            rel = resolved.name
+        cell = _entry_cell_for_file(resolved)
+        if cell:
+            found.append(_EntryCandidate(rank, f"{rel}:{cell}", source))
+    # %% [func:_polyglot_start_candidates._add_file:end]
+
+    search_roots = [root]
+    for child in sorted(root.iterdir(), key=lambda p: p.name):
+        if child.is_dir() and not child.name.startswith((".", "__")) and child.name not in ("node_modules", "dist", "build", "target"):
+            search_roots.append(child)
+
+    for base in search_roots:
+        rel_prefix = "" if base == root else f"{base.name}/"
+        pkg_json = base / "package.json"
+        if pkg_json.is_file():
+            try:
+                pkg = json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+            except (OSError, json.JSONDecodeError):
+                pkg = {}
+            if isinstance(pkg, dict):
+                for field_name in ("main", "module"):
+                    val = pkg.get(field_name)
+                    if isinstance(val, str) and val.strip():
+                        _add_file(RANK_SETUP_SCRIPT, base / val, f"{rel_prefix}package.json {field_name}")
+            for rel_entry in ("src/main.tsx", "src/App.tsx", "src/index.tsx", "src/main.ts", "src/index.ts", "src/main.jsx", "src/App.jsx", "src/index.js"):
+                if (base / rel_entry).is_file():
+                    _add_file(RANK_FALLBACK_SCRIPT, base / rel_entry, f"{rel_prefix}package.json project entry")
+
+        if (base / "Cargo.toml").is_file():
+            for rel_entry in ("src/main.rs", "src/lib.rs"):
+                if (base / rel_entry).is_file():
+                    _add_file(RANK_SETUP_SCRIPT, base / rel_entry, f"{rel_prefix}Cargo.toml crate root")
+
+        if (base / "go.mod").is_file():
+            if (base / "main.go").is_file():
+                _add_file(RANK_SETUP_SCRIPT, base / "main.go", f"{rel_prefix}go.mod main package")
+            cmd_dir = base / "cmd"
+            if cmd_dir.is_dir():
+                for sub in sorted(cmd_dir.iterdir(), key=lambda p: p.name):
+                    if sub.is_dir() and (sub / "main.go").is_file():
+                        _add_file(RANK_SETUP_SCRIPT, sub / "main.go", f"{rel_prefix}go.mod cmd/{sub.name}")
+
+    return found
+# %% [func:_polyglot_start_candidates:end]
 
 
 # %% [func:start_cell_report:start]
@@ -474,7 +550,8 @@ def start_cell_report(target: Path) -> str:
                     f"'{value}' is not a console script declared in the manifests",
                 ))
 
-    # Fallback: conventional script names, when no manifest entry resolved.
+    candidates.extend(_polyglot_start_candidates(root))
+
     if not any(c.cell for c in candidates):
         hits: List[Path] = []
         for name in ("main.py", "app.py"):
@@ -499,7 +576,6 @@ def start_cell_report(target: Path) -> str:
                     RANK_FALLBACK_SCRIPT, f"{rel}:{cell}", f"fallback: {rel} (no manifest entry point)",
                 ))
 
-    # Deduplicate by cell, keeping the best rank and merging sources.
     merged: Dict[str, _EntryCandidate] = {}
     for candidate in sorted(candidates, key=lambda c: c.rank):
         key = candidate.cell or f"__unresolved__:{candidate.source}"
@@ -531,22 +607,25 @@ def start_cell_report(target: Path) -> str:
     out = ["# NO SPECIFIC ENTRY POINT FOUND: no manifest entry point resolved, and no main.py/app.py."]
     for candidate in (c for c in merged.values() if not c.cell):
         out.append(f"#   declared but unresolved: {candidate.source} — {candidate.note}")
-    py_files = sorted(p.name for p in root.glob("*.py") if p.is_file())
+    source_files = sorted(
+        p.name for p in root.iterdir()
+        if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES
+    )
     spec = load_ignore_spec(root)
     support = support_root(target).resolve()
     folders: List[str] = []
     for child in sorted(root.iterdir(), key=lambda p: p.name):
         if not child.is_dir() or child.name == ".git" or child.resolve() == support:
             continue
-        # Trailing slash: gitwildmatch patterns like `name/` match directories
-        # only when the candidate path is marked as one.
         if spec is not None and spec.match_file(child.name + "/"):
             continue
         folders.append(f"{child.name}/")
     out += ["#"]
-    if py_files:
-        out.append("# Python files in the root directory:")
-        out += [f"#   - {name}" for name in py_files]
+    if source_files:
+        only_py = all(name.endswith(".py") for name in source_files)
+        heading = "# Python files in the root directory:" if only_py else "# Supported source files in the root directory:"
+        out.append(heading)
+        out += [f"#   - {name}" for name in source_files]
     else:
         out.append("# No Python files in the root directory.")
     if folders:
@@ -572,7 +651,8 @@ def cell_list_report(target: Path, filename: str) -> str:
     full = path if path.is_absolute() else root / path
     if not full.is_file():
         raise ValueError(f"no such file: {full}")
-    if full.suffix not in SUPPORTED_SUFFIXES:
+    ext = full.suffix.lower()
+    if ext not in SUPPORTED_SUFFIXES:
         extension = full.suffix or "no extension"
         return (
             f"# UNSUPPORTED FILE TYPE: {full.name} ({extension}) is not a CellSmith-supported "
@@ -581,14 +661,16 @@ def cell_list_report(target: Path, filename: str) -> str:
         )
     got = _file_cells(full)
     if got is None:
-        raise ValueError(f"{full.name} could not be read or parsed (syntax error?)")
+        raise ValueError(f"{full.name} could not be read or parsed (syntax error or missing grammar?)")
     lines, spans = got
     try:
         rel = full.relative_to(root).as_posix()
     except ValueError:
         rel = full.name
+    lang = get_language_spec(full)
+    lang_suffix = f" [{lang.name}]" if lang and lang.ts_module else ""
     out = [
-        f"# CELLS: {rel} — {len(spans)} cell(s)",
+        f"# CELLS: {rel} — {len(spans)} cell(s){lang_suffix}",
         "# (line spans are into the source without CellSmith markers)",
         "#",
     ]
@@ -596,14 +678,14 @@ def cell_list_report(target: Path, filename: str) -> str:
         width = max(len(cid) for cid, _, _ in spans)
         for cid, start, end in sorted(spans, key=lambda span: span[1]):
             out.append(f"#   {cid.ljust(width)}  L{start:>4}-{end - 1:<4}  {_cell_label(lines, start, end)}")
-        if full.suffix == ".py":
-            entry = _entry_cell_for_file(full)
-            out += ["#"]
-            if entry:
-                out.append(f"# best entry:  {rel}:{entry}:start")
-                out.append(f'# read with:   cellsmith read --entry "{rel}:{entry}:start" --trace-depth 2 {display_root}')
-            else:
-                out.append("# best entry:  none found (no module-level cells)")
+        entry = _entry_cell_for_file(full)
+        out += ["#"]
+        if entry:
+            depth = 1 if ext in (".yaml", ".yml") else 2
+            out.append(f"# best entry:  {rel}:{entry}:start")
+            out.append(f'# read with:   cellsmith read --entry "{rel}:{entry}:start" --trace-depth {depth} {display_root}')
+        else:
+            out.append("# best entry:  none found (no module-level cells)")
     return "\n".join(out) + "\n"
 # %% [func:cell_list_report:end]
 
@@ -612,8 +694,8 @@ def cell_list_report(target: Path, filename: str) -> str:
 def tree_report(target: Path) -> str:
     """`--tree`: the project's file tree.
 
-    Honors `.gitignore` and `.ignore` at every level, accumulated from the
-    root down git-style, includes intentionally hidden files, and always
+    Honors `.gitignore` and `.ignore` at every level, scoped to each
+    directory's subtree, includes intentionally hidden files, and always
     skips `.git` and CellSmith's own support tree.
     """
     root = (target if target.is_dir() else target.parent).resolve()
@@ -621,52 +703,56 @@ def tree_report(target: Path) -> str:
         raise ValueError(f"target directory {target} does not exist")
     display = target.as_posix()
     support = support_root(target).resolve()
-    accumulated: List[str] = []
+    specs: List[Tuple[str, object]] = []
     entries: List[Tuple[str, bool]] = []
 
-    def read_ignores(directory: Path) -> None:
-        for name in (".gitignore", ".ignore"):
-            candidate = directory / name
-            if candidate.is_file():
-                try:
-                    accumulated.extend(candidate.read_text(encoding="utf-8").splitlines(keepends=True))
-                except (OSError, UnicodeDecodeError):
-                    pass
+    # %% [func:tree_report.is_ignored:start]
+    def is_ignored(rel_path: str) -> bool:
+        for base_prefix, spec in specs:
+            sub_rel = rel_path[len(base_prefix):] if base_prefix else rel_path
+            if spec.match_file(sub_rel):
+                return True
+        return False
+    # %% [func:tree_report.is_ignored:end]
 
+    # %% [func:tree_report.walk:start]
     def walk(directory: Path, prefix: str) -> None:
         if len(entries) >= TREE_ENTRY_CAP:
             return
-        spec = build_ignore_spec(accumulated)
+        local_spec = load_ignore_spec(directory)
+        if local_spec is not None:
+            specs.append((prefix, local_spec))
         try:
-            children = sorted(directory.iterdir(), key=lambda p: p.name)
-        except (OSError, PermissionError):
-            return
-        for child in children:
-            if len(entries) >= TREE_ENTRY_CAP:
-                break
-            if child.name == ".git":
-                continue
             try:
-                is_dir = child.is_dir()
-            except OSError:
-                is_dir = False
-            if is_dir and child.resolve() == support:
-                continue
-            rel = prefix + child.name
-            if is_dir:
-                if child.name.startswith("__") and child.name.endswith("__"):
+                children = sorted(directory.iterdir(), key=lambda p: p.name)
+            except (OSError, PermissionError):
+                return
+            for child in children:
+                if len(entries) >= TREE_ENTRY_CAP:
+                    break
+                if child.name == ".git":
                     continue
-                # Trailing slash: gitwildmatch patterns like `name/` match
-                # directories only when the candidate path is marked as one.
-                if spec is not None and spec.match_file(rel + "/"):
+                try:
+                    is_dir = child.is_dir()
+                except OSError:
+                    is_dir = False
+                if is_dir and child.resolve() == support:
                     continue
-                read_ignores(child)
-                entries.append((rel + "/", True))
-                walk(child, rel + "/")
-            elif spec is None or not spec.match_file(rel):
-                entries.append((rel, False))
+                rel = prefix + child.name
+                if is_dir:
+                    if child.name.startswith("__") and child.name.endswith("__"):
+                        continue
+                    if is_ignored(rel + "/"):
+                        continue
+                    entries.append((rel + "/", True))
+                    walk(child, rel + "/")
+                elif not is_ignored(rel):
+                    entries.append((rel, False))
+        finally:
+            if local_spec is not None:
+                specs.pop()
+    # %% [func:tree_report.walk:end]
 
-    read_ignores(root)
     walk(root, "")
     out = [
         f"# TREE: {display} — {len(entries)} entries "
@@ -698,7 +784,7 @@ def file_contents_report(target: Path, filename: str) -> str:
         rel = full.relative_to(root).as_posix()
     except ValueError:
         rel = full.name
-    if full.suffix in SUPPORTED_SUFFIXES:
+    if full.suffix.lower() in SUPPORTED_SUFFIXES:
         entry = _entry_cell_for_file(full)
         out = [
             f"# ALERT: {full.name} is a CellSmith-supported type ({full.suffix}) — "

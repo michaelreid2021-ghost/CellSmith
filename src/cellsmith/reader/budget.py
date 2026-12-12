@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/reader/budget.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
 """Character budgeting for a compiled read.
 
@@ -24,8 +26,9 @@ from cellsmith.reader.schema import GRACE_BUFFER
 # %% [imports:end]
 
 
-@dataclass
 # %% [class:Budget:start]
+# %% [class_header:Budget:start]
+@dataclass
 class Budget:
     """Tracks spend against a character limit, in whole cells only."""
 
@@ -36,7 +39,8 @@ class Budget:
     exhausted: bool = False
     dropped: List[str] = field(default_factory=list)
 
-# %% [method:Budget.charge:start]
+# %% [class_header:Budget:end]
+    # %% [method:Budget.charge:start]
     def charge(self, cost: int, key: str = "", *, pinned: bool = False) -> bool:
         """Try to commit `cost` characters. Returns True when committed.
 
@@ -70,16 +74,16 @@ class Budget:
         self.exhausted = True
         self.dropped.append(key)
         return False
-# %% [method:Budget.charge:end]
+    # %% [method:Budget.charge:end]
 
+    # %% [method:Budget.truncated:start]
     @property
-# %% [method:Budget.truncated:start]
     def truncated(self) -> bool:
         """True when at least one cell was dropped for want of budget."""
         return bool(self.dropped)
-# %% [method:Budget.truncated:end]
+    # %% [method:Budget.truncated:end]
 
-# %% [method:Budget.summary:start]
+    # %% [method:Budget.summary:start]
     def summary(self) -> str:
         state = "truncated" if self.truncated else "complete"
         line = (
@@ -89,5 +93,5 @@ class Budget:
         if self.pinned_spend:
             line += f"; {self.pinned_spend} pinned (exempt)"
         return line
-# %% [method:Budget.summary:end]
+    # %% [method:Budget.summary:end]
 # %% [class:Budget:end]

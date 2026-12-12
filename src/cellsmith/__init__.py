@@ -1,4 +1,13 @@
 # filepath: src/cellsmith/__init__.py
+# %% [ai_schema:pointer]
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
+# %% [ai_schema:end]
+
+# %% [module:init:start]
 """CellSmith — AST-based cell-aware code patcher for LLM-driven Python edits.
 
 CellSmith annotates Python source with stable AST-derived cell markers so language
@@ -10,8 +19,9 @@ manages versioned backups, and supports one-command rollback.
 """
 
 __version__ = "0.1.0"
+# %% [module:init:end]
 
-# %% [module:public_api:start]
+# %% [imports:start]
 from cellsmith.annotator import CellAnnotator, annotate_file, plan_insertions
 from cellsmith.adapters.base import (
     BaseWorkflowAdapter,
@@ -56,10 +66,10 @@ from cellsmith.telemetry import (
 )
 from cellsmith.workspace import filed_patches, find_patch_file
 
-# %% [module:adapter_discovery:start]
 from cellsmith.registry import load_all_adapters
-# %% [module:adapter_discovery:end]
+# %% [imports:end]
 
+# %% [module:init:2:start]
 __all__ = [
     # Core
     "__version__",
@@ -93,3 +103,4 @@ __all__ = [
     "SKILL_DOC_MARKDOWN",
     "VALID_CHANGE_TYPES",
 ]
+# %% [module:init:2:end]

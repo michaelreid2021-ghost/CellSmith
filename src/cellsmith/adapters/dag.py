@@ -13,16 +13,20 @@ import shutil
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 import yaml
-
-COMPOUND_TYPES = ("scope", "foreach", "until")
-
 # %% [imports:end]
+
+# %% [module:init:start]
+COMPOUND_TYPES = ("scope", "foreach", "until")
+# %% [module:init:end]
+
 
 
 # %% [class:DAGValidationError:start]
+# %% [class_header:DAGValidationError:start]
 class DAGValidationError(Exception):
     """Raised when workflow dependencies contain cycles or invalid references."""
     pass
+# %% [class_header:DAGValidationError:end]
 # %% [class:DAGValidationError:end]
 
 
@@ -295,7 +299,7 @@ def unsplice_node(
                         yaml.safe_dump(content, f, sort_keys=False)
 # %% [func:unsplice_node:end]
 
-# %% [module:init:start]
+# %% [module:init:2:start]
 T_FENCE = chr(39) * 3
 
 NODE_POINTER_HEADER = (
@@ -406,7 +410,7 @@ NODE_SKILL_DOC_MARKDOWN = "\n".join([
     "'''",
     ""
 ])
-# %% [module:init:end]
+# %% [module:init:2:end]
 
 # %% [func:write_node_skill_doc:start]
 def write_node_skill_doc(project_root: Path) -> Path:

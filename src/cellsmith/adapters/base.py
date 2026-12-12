@@ -1,4 +1,13 @@
 # filepath: src/cellsmith/adapters/base.py
+# %% [ai_schema:pointer]
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
+# %% [ai_schema:end]
+
+# %% [module:init:start]
 """Canonical adapter protocol for CellSmith workflow translation.
 
 Every adapter implements two operations:
@@ -18,17 +27,22 @@ The contract does not depend on `dag.py` or `lexicon.py`, but those modules
 are provided as shared utilities that adapters may call internally when
 building or consuming the internal representation.
 """
+# %% [module:init:end]
 
+# %% [imports:start]
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Dict, List
+# %% [imports:end]
 
 # ---------------------------------------------------------------------------
 # Internal Representation (shared across all adapters)
 # ---------------------------------------------------------------------------
 
 
+# %% [class:DagNode:start]
+# %% [class_header:DagNode:start]
 @dataclass(frozen=True, order=False)
 class DagNode:
     """A single step in the workflow DAG.
@@ -59,6 +73,8 @@ class DagNode:
     run_after: Dict[str, List[str]] = field(default_factory=dict)
     description: str | None = None
 
+# %% [class_header:DagNode:end]
+    # %% [method:DagNode.to_yaml_dict:start]
     def to_yaml_dict(self) -> Dict[str, Any]:
         """Return a dict suitable for yaml.dump()."""
         out = {"id": self.id, "type": self.type} if self.type else {"id": self.id}
@@ -68,8 +84,12 @@ class DagNode:
         if self.description is not None:
             out["description"] = self.description
         return out
+    # %% [method:DagNode.to_yaml_dict:end]
+# %% [class:DagNode:end]
 
 
+# %% [class:Metadata:start]
+# %% [class_header:Metadata:start]
 class Metadata(Mapping[str, Any]):
     """Key-value metadata accompanying a DagGraph.
 
@@ -78,28 +98,46 @@ class Metadata(Mapping[str, Any]):
     requirement is that it be reversible through ``pack()``.
     """
 
+# %% [class_header:Metadata:end]
+    # %% [method:Metadata.__init__:start]
     def __init__(self, data: Mapping[str, Any] | None = None):
         self._data = dict(data or {})
+    # %% [method:Metadata.__init__:end]
 
+    # %% [method:Metadata.__getitem__:start]
     def __getitem__(self, key: str) -> Any:
         return self._data[key]
+    # %% [method:Metadata.__getitem__:end]
 
+    # %% [method:Metadata.__setitem__:start]
     def __setitem__(self, key: str, value: Any) -> None:
         self._data[key] = value
+    # %% [method:Metadata.__setitem__:end]
 
+    # %% [method:Metadata.__contains__:start]
     def __contains__(self, key: str) -> bool:
         return key in self._data
+    # %% [method:Metadata.__contains__:end]
 
+    # %% [method:Metadata.__iter__:start]
     def __iter__(self):
         return iter(self._data)
+    # %% [method:Metadata.__iter__:end]
 
+    # %% [method:Metadata.get:start]
     def get(self, key: str, default=None):
         return self._data.get(key, default)
+    # %% [method:Metadata.get:end]
 
+    # %% [method:Metadata.to_dict:start]
     def to_dict(self) -> Dict[str, Any]:
         return dict(self._data)
+    # %% [method:Metadata.to_dict:end]
+# %% [class:Metadata:end]
 
 
+# %% [class:DagGraph:start]
+# %% [class_header:DagGraph:start]
 @dataclass(frozen=True, order=False)
 class DagGraph:
     """Ordered DAG of workflow steps.
@@ -120,6 +158,8 @@ class DagGraph:
     nodes: List[DagNode] = field(default_factory=list)
     metadata: Metadata | None = field(default=None)
 
+# %% [class_header:DagGraph:end]
+    # %% [method:DagGraph.__post_init__:start]
     def __post_init__(self):
         # Basic invariant checks — adapters should enforce these too.
         ids = {n.id for n in self.nodes}
@@ -129,12 +169,16 @@ class DagGraph:
                     assert dep in ids, (
                         f"Node '{node.id}' depends on unknown ID '{dep}'."
                     )
+    # %% [method:DagGraph.__post_init__:end]
+# %% [class:DagGraph:end]
 
 
 # ---------------------------------------------------------------------------
 # Adapter Protocol
 # ---------------------------------------------------------------------------
 
+# %% [class:BaseWorkflowAdapter:start]
+# %% [class_header:BaseWorkflowAdapter:start]
 class BaseWorkflowAdapter(ABC):
     """Protocol that every CellSmith workflow adapter must satisfy.
 
@@ -148,30 +192,40 @@ class BaseWorkflowAdapter(ABC):
 
     """
 
+# %% [class_header:BaseWorkflowAdapter:end]
+    # %% [method:BaseWorkflowAdapter.name:start]
     @property
     @abstractmethod
     def name(self) -> str:
         """Human-readable identifier shown in ``cellsmith adaptors list``."""
+    # %% [method:BaseWorkflowAdapter.name:end]
 
+    # %% [method:BaseWorkflowAdapter.version:start]
     @property
     @abstractmethod
     def version(self) -> str:
         """Semantic version (e.g. ``"0.1.0"``)."""
+    # %% [method:BaseWorkflowAdapter.version:end]
 
+    # %% [method:BaseWorkflowAdapter.description:start]
     @property
     @abstractmethod
     def description(self) -> str:
         """One-line summary of what the adapter translates between."""
+    # %% [method:BaseWorkflowAdapter.description:end]
 
+    # %% [method:BaseWorkflowAdapter.target_format:start]
     @property
     @abstractmethod
     def target_format(self) -> str:
         """Canonical name of the external format (e.g. ``"LogicApp JSON"``)."""
+    # %% [method:BaseWorkflowAdapter.target_format:end]
 
     # ------------------------------------------------------------------
     # Core operations
     # ------------------------------------------------------------------
 
+    # %% [method:BaseWorkflowAdapter.unpack:start]
     @abstractmethod
     def unpack(self, raw: Any) -> tuple[DagGraph, Metadata]:
         """Ingest an external workflow representation and return the internal DAG.
@@ -194,7 +248,9 @@ class BaseWorkflowAdapter(ABC):
         ValueError
             If the input is malformed or contains unresolvable dependencies.
         """
+    # %% [method:BaseWorkflowAdapter.unpack:end]
 
+    # %% [method:BaseWorkflowAdapter.pack:start]
     @abstractmethod
     def pack(self, dag_graph: DagGraph) -> Any:
         """Reconstruct the external workflow representation from the internal DAG.
@@ -215,3 +271,5 @@ class BaseWorkflowAdapter(ABC):
         ValueError
             If the DAG is invalid (cycles, missing dependencies).
         """
+    # %% [method:BaseWorkflowAdapter.pack:end]
+# %% [class:BaseWorkflowAdapter:end]

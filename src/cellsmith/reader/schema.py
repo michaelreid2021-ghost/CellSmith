@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/reader/schema.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
 """Validation for the `CellRead` request payload.
 
@@ -41,8 +43,9 @@ _FIELDS = {
 # %% [module:init:2:end]
 
 
-@dataclass
 # %% [class:ReadRequest:start]
+# %% [class_header:ReadRequest:start]
+@dataclass
 class ReadRequest:
     """A resolved, validated read request."""
 
@@ -56,8 +59,9 @@ class ReadRequest:
     trace_keep: List[str] = field(default_factory=list)
     include_files: List[str] = field(default_factory=list)
 
+# %% [class_header:ReadRequest:end]
+    # %% [method:ReadRequest.from_dict:start]
     @classmethod
-# %% [method:ReadRequest.from_dict:start]
     def from_dict(cls, data: Dict[str, Any]) -> "ReadRequest":
         """Build a request from a payload, raising ValueError on any problem."""
         if not isinstance(data, dict):
@@ -79,6 +83,7 @@ class ReadRequest:
         if not isinstance(entry, str) or not entry.strip():
             raise ValueError("read request requires a non-empty `entry` string")
 
+        # %% [method:ReadRequest.from_dict._int:start]
         def _int(name: str, default: int, minimum: int = 0) -> int:
             value = payload.get(name, default)
             if isinstance(value, bool) or not isinstance(value, int):
@@ -86,12 +91,15 @@ class ReadRequest:
             if value < minimum:
                 raise ValueError(f"`{name}` must be >= {minimum}; got {value}")
             return value
+        # %% [method:ReadRequest.from_dict._int:end]
 
+        # %% [method:ReadRequest.from_dict._str_list:start]
         def _str_list(name: str) -> List[str]:
             value = payload.get(name, [])
             if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
                 raise ValueError(f"`{name}` must be an array of strings")
             return list(value)
+        # %% [method:ReadRequest.from_dict._str_list:end]
 
         trace_type = payload.get("trace_type", "linear")
         if trace_type not in TRACE_LEVELS:
@@ -110,10 +118,10 @@ class ReadRequest:
             trace_keep=_str_list("trace_keep"),
             include_files=_str_list("include_files"),
         )
-# %% [method:ReadRequest.from_dict:end]
+    # %% [method:ReadRequest.from_dict:end]
 
+    # %% [method:ReadRequest.from_file:start]
     @classmethod
-# %% [method:ReadRequest.from_file:start]
     def from_file(cls, path: Path) -> "ReadRequest":
         """Load and validate a request from a JSON file."""
         import json
@@ -124,7 +132,7 @@ class ReadRequest:
             except json.JSONDecodeError as e:
                 raise ValueError(f"invalid JSON in {path}: {e}") from e
         return cls.from_dict(data)
-# %% [method:ReadRequest.from_file:end]
+    # %% [method:ReadRequest.from_file:end]
 # %% [class:ReadRequest:end]
 
 

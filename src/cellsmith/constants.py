@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/constants.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
 """Shared constants and the loader for the static text assets.
 
@@ -30,9 +32,23 @@ VALID_CHANGE_TYPES = frozenset({
     "schema_migration",
 })
 
-# File types CellSmith parses into cells — the single source of truth for
-# what the annotator, the walkers and the survey tools consider supported.
-SUPPORTED_SUFFIXES = (".py", ".yaml", ".yml")
+# File types CellSmith parses into cells — aligned with LanguageSpec extensions.
+SUPPORTED_SUFFIXES = (
+    ".py",
+    ".yaml",
+    ".yml",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".java",
+    ".rs",
+    ".go",
+)
 # %% [module:init:2:end]
 
 
@@ -44,10 +60,7 @@ def load_template(name: str) -> str:
 # %% [func:load_template:end]
 
 
-# Full in-file schema header — embedded by `cellsmith annotate` so the file
-# self-documents the JSON patch contract. Used when the file may be pasted
-# into a chat UI without any agent tooling around it.
-# %% [module:init:3:start]
+# %% [module:init:3:start][comment:Full in-file schema header — embedded by `cellsmith annotate` so the file\nself-documents the JSON patch contract. Used when the file may be pasted\ninto a chat UI without any agent tooling around it.]
 FULL_SCHEMA_HEADER = load_template("full_schema_header.txt")
 
 # Laconic pointer header — embedded by `cellsmith annotate-agent` instead of
