@@ -16,7 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: astral-sh/setup-uv@v10
+      # No floating v10 tag exists; pin the release.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.12"
           activate-environment: true

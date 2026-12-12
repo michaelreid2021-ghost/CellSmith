@@ -20,9 +20,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # v10 creates a venv for this Python. ubuntu-latest's system Python is
-      # externally managed (PEP 668), so do not use `uv pip install --system`.
-      - uses: astral-sh/setup-uv@v10
+      # setup-uv has no floating v10 tag. This release creates a venv for the
+      # selected Python. ubuntu-latest's system Python is externally managed
+      # (PEP 668), so do not use `uv pip install --system`.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python-version }}
           activate-environment: true
