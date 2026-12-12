@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [project]
@@ -8,12 +8,14 @@ version = "0.1.3"
 description = "AST-based cell-aware code patcher for LLM-driven multi-language edits, with a structured per-payload changelog and MCP server."
 readme = "README.md"
 requires-python = ">=3.10"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Michael Reid" }]
 keywords = ["llm", "ast", "patch", "code-editing", "cells", "mcp", "tree-sitter"]
 dependencies = [
     "pyyaml>=6.0",
     "pathspec>=0.12",
+    "mcp>=1.2.0",
     "tree-sitter>=0.23.0",
     "tree-sitter-typescript>=0.23.0",
     "tree-sitter-javascript>=0.23.0",
@@ -22,14 +24,27 @@ dependencies = [
     "tree-sitter-go>=0.23.0",
 ]
 classifiers = [
-    "Programming Language :: Python :: 3",
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
 [project.optional-dependencies]
-mcp = [
-    "mcp>=1.2.0",
+# Empty on purpose. `mcp` moved into core dependencies so `uvx cellsmith`
+# works without an extra. Kept so `pip install cellsmith[mcp]` still succeeds.
+mcp = []
+dev = [
+    "pytest>=8.0",
 ]
 
 [project.scripts]
@@ -40,7 +55,28 @@ cellsmith-mcp = "cellsmith.mcp.server:main"
 logic_app = "cellsmith.adapters.logic_app:LogicAppAdapter"
 
 [project.urls]
+Homepage = "https://github.com/michaelreid2021-ghost/CellSmith"
 Repository = "https://github.com/michaelreid2021-ghost/CellSmith"
+Issues = "https://github.com/michaelreid2021-ghost/CellSmith/issues"
+Changelog = "https://github.com/michaelreid2021-ghost/CellSmith/blob/main/CHANGELOG.md"
+
+# `*.txt` is gitignored (scratch dumps). These patterns bypass VCS ignore so
+# the bundled MCP schema and runtime templates always ship in wheels and sdists.
+[tool.hatch.build]
+artifacts = [
+    "src/cellsmith/mcp/tools.yaml",
+    "src/cellsmith/templates/*.txt",
+    "src/cellsmith/templates/*.md",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cellsmith"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.github",
+    "/.cellsmith-restore",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,65 @@
+name: Publish to PyPI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # No floating v10 tag exists; pin the release.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.12"
+          activate-environment: true
+
+      - name: Verify release tag matches pyproject.toml and server.json
+        run: python scripts/check_release_assets.py --tag "${GITHUB_REF_NAME}"
+
+      - name: Install and run test suite
+        run: |
+          uv pip install -e ".[dev]"
+          pytest tests/ -q
+
+      - name: Build distributions and verify wheel assets
+        run: |
+          uv build
+          python scripts/check_release_assets.py --dist dist --tag "${GITHUB_REF_NAME}"
+          uvx twine check dist/*
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-dists
+          path: dist/
+          if-no-files-found: error
+
+  pypi-publish:
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/cellsmith
+    # attestations default to true on pypa/gh-action-pypi-publish@release/v1.
+    permissions:
+      id-token: write
+      attestations: write
+
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          name: release-dists
+          path: dist/
+
+      - name: Publish to PyPI via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1

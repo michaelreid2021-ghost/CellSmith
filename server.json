@@ -1,0 +1,37 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.michaelreid2021-ghost/cellsmith",
+  "title": "CellSmith",
+  "description": "AST-native multi-language code slicing, fail-closed patching, and confined testing.",
+  "websiteUrl": "https://github.com/michaelreid2021-ghost/CellSmith",
+  "repository": {
+    "url": "https://github.com/michaelreid2021-ghost/CellSmith",
+    "source": "github"
+  },
+  "version": "0.1.3",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "cellsmith",
+      "version": "0.1.3",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Start the CellSmith MCP stdio server."
+        },
+        {
+          "type": "named",
+          "name": "--root",
+          "value": ".",
+          "description": "Workspace root directory pinned for all operations."
+        }
+      ]
+    }
+  ]
+}

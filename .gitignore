@@ -1,7 +1,9 @@
 
 CELLSMITH_PATCH_SCHEMA.md
 compiled_migration.json
-workflows/
+# Generated Logic App trees at the repo root. Do not use an unanchored
+# `workflows/` pattern: that also hides `.github/workflows`.
+/workflows/
 # CellSmith patch backups (CHANGELOG.cellsmith.jsonl is intentionally tracked)
 *.bak
 previous_patches/
@@ -227,7 +229,10 @@ __marimo__/
 .DS_Store
 **/.DS_Store
 .cellsmith/
+.cellsmith-restore/
+# Scratch dumps. Package templates are shipped data and must stay visible to git and hatch.
 *.txt
+!src/cellsmith/templates/*.txt
 compiled_playbook*.json
 patch
 CHANGELOG.cellsmith.jsonl
