@@ -1,9 +1,10 @@
 # filepath: src/cellsmith/adapters/logic_app.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the full JSON patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
 
 # %% [imports:start]
@@ -37,29 +38,41 @@ from cellsmith.adapters.dag import (
 # ---------------------------------------------------------------------------
 
 
+# %% [class:LogicAppAdapter:start]
+# %% [class_header:LogicAppAdapter:start]
 class LogicAppAdapter(BaseWorkflowAdapter):
     """Translate between Azure Logic App JSON and CellSmith's numbered YAML DAG."""
 
+# %% [class_header:LogicAppAdapter:end]
+    # %% [method:LogicAppAdapter.name:start]
     @property
     def name(self) -> str:
         return "Logic App"
+    # %% [method:LogicAppAdapter.name:end]
 
+    # %% [method:LogicAppAdapter.version:start]
     @property
     def version(self) -> str:
         return "0.1.0"
+    # %% [method:LogicAppAdapter.version:end]
 
+    # %% [method:LogicAppAdapter.description:start]
     @property
     def description(self) -> str:
         return "Deconstruct Logic App JSON actions into numbered YAML DAG steps (and back)"
+    # %% [method:LogicAppAdapter.description:end]
 
+    # %% [method:LogicAppAdapter.target_format:start]
     @property
     def target_format(self) -> str:
         return "LogicApp JSON"
+    # %% [method:LogicAppAdapter.target_format:end]
 
     # ------------------------------------------------------------------
     # Core operations  (protocol)
     # ------------------------------------------------------------------
 
+    # %% [method:LogicAppAdapter.unpack:start]
     def unpack(self, raw: Any) -> tuple[DagGraph, Metadata]:
         """Logic App JSON → (DagGraph, Metadata).
 
@@ -126,7 +139,9 @@ class LogicAppAdapter(BaseWorkflowAdapter):
         graph = DagGraph(nodes=nodes, metadata=Metadata(meta))
 
         return graph, Metadata(meta)
+    # %% [method:LogicAppAdapter.unpack:end]
 
+    # %% [method:LogicAppAdapter.pack:start]
     def pack(self, dag_graph: DagGraph) -> Any:
         """(DagGraph) → Logic App JSON.
 
@@ -168,6 +183,8 @@ class LogicAppAdapter(BaseWorkflowAdapter):
             assembled = definition
 
         return assembled
+    # %% [method:LogicAppAdapter.pack:end]
+# %% [class:LogicAppAdapter:end]
 
 
 # ---------------------------------------------------------------------------
@@ -175,12 +192,14 @@ class LogicAppAdapter(BaseWorkflowAdapter):
 # ---------------------------------------------------------------------------
 
 
+# %% [func:_build_nodes_from_actions:start]
 def _build_nodes_from_actions(
     actions: Dict[str, dict],
     output_dir: Path | None = None,
 ) -> List[DagNode]:
     """Convert flat action dict → ordered list of DagNode."""
 
+    # %% [func:_build_nodes_from_actions._topological_order:start]
     def _topological_order(action_dict: Dict[str, dict]) -> List[str]:
         graph: Dict[str, set] = {n: set() for n in action_dict}
         in_degree: Dict[str, int] = {n: 0 for n in action_dict}
@@ -204,7 +223,9 @@ def _build_nodes_from_actions(
                 if in_degree[neighbor] == 0:
                     queue.append(neighbor)
         return ordered
+    # %% [func:_build_nodes_from_actions._topological_order:end]
 
+    # %% [func:_build_nodes_from_actions._flatten_actions:start]
     def _flatten_actions(
         action_dict: Dict[str, dict],
         prefix_idx: int = 1,
@@ -296,6 +317,7 @@ def _build_nodes_from_actions(
                 ))
 
         return nodes
+    # %% [func:_build_nodes_from_actions._flatten_actions:end]
 
     # For unpack from raw actions dict, we just build the node list
     ordered = _topological_order(actions)
@@ -318,8 +340,10 @@ def _build_nodes_from_actions(
         ))
 
     return nodes
+# %% [func:_build_nodes_from_actions:end]
 
 
+# %% [func:_pack_nodes_to_actions:start]
 def _pack_nodes_to_actions(
     nodes: List[DagNode],
 ) -> Dict[str, dict]:
@@ -340,6 +364,7 @@ def _pack_nodes_to_actions(
         actions[node.id] = action_dict
 
     return actions
+# %% [func:_pack_nodes_to_actions:end]
 
 
 # ---------------------------------------------------------------------------
@@ -347,6 +372,7 @@ def _pack_nodes_to_actions(
 # ---------------------------------------------------------------------------
 
 
+# %% [func:unpack_playbook:start]
 def unpack_playbook(
     playbook_json_path: Path,
     output_dir: Path | None = None,
@@ -370,8 +396,10 @@ def unpack_playbook(
         _write_dag_to_yaml(graph.nodes, output_dir)
 
     return graph, meta
+# %% [func:unpack_playbook:end]
 
 
+# %% [func:pack_playbook:start]
 def pack_playbook(
     workflow_dir: Path | None = None,
     dag_graph: DagGraph | None = None,
@@ -398,6 +426,7 @@ def pack_playbook(
             f.write("\n")
 
     return result
+# %% [func:pack_playbook:end]
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +434,7 @@ def pack_playbook(
 # ---------------------------------------------------------------------------
 
 
+# %% [func:_write_dag_to_yaml:start]
 def _write_dag_to_yaml(
     nodes: List[DagNode],
     output_dir: Path,
@@ -436,8 +466,10 @@ def _write_dag_to_yaml(
             payload = {k: v for k, v in node.to_yaml_dict().items() if v is not None}
             with open(node_file, "w", encoding="utf-8") as f:
                 yaml.safe_dump(payload, f, sort_keys=False)
+# %% [func:_write_dag_to_yaml:end]
 
 
+# %% [func:_read_dag_from_yaml:start]
 def _read_dag_from_yaml(workflow_dir: Path) -> List[DagNode]:
     """Read numbered YAML files from a workflow directory → list of DagNode."""
 
@@ -463,6 +495,7 @@ def _read_dag_from_yaml(workflow_dir: Path) -> List[DagNode]:
             ))
 
     return nodes
+# %% [func:_read_dag_from_yaml:end]
 
 
 # ---------------------------------------------------------------------------
@@ -470,6 +503,7 @@ def _read_dag_from_yaml(workflow_dir: Path) -> List[DagNode]:
 # ---------------------------------------------------------------------------
 
 
+# %% [func:main:start]
 def main():
     """Logic App JSON ↔ Numbered YAML DAG Converter (CLI)."""
 
@@ -521,7 +555,10 @@ def main():
     elif args.command == "pack":
         pack_playbook(args.input_dir, None, args.output_json)
         print(f"Successfully assembled {args.input_dir} to {args.output_json}")
+# %% [func:main:end]
 
 
+# %% [module:main_guard:start]
 if __name__ == "__main__":
     main()
+# %% [module:main_guard:end]

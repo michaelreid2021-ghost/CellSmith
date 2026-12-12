@@ -1,0 +1,309 @@
+# filepath: src/cellsmith/mcp/tools.yaml
+# %% [ai_schema:pointer]
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
+# %% [ai_schema:end]
+
+# %% [top:tools:start]
+tools:
+  - name: cellsmith_survey
+    description: >-
+      Orient inside the workspace without reading whole code files.
+      Use mode='start_cells' first on a cold start, 'tree' for project layout,
+      'cell_list' for the table of contents of one indexed source/config file,
+      or 'raw_file' for non-indexed files (README.md, pyproject.toml, .txt, .json).
+    inputSchema:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [start_cells, tree, cell_list, raw_file]
+          description: Discovery report to generate.
+        filename:
+          type: string
+          description: Workspace-relative file path (required for cell_list and raw_file).
+      required: [mode]
+
+  - name: cellsmith_read
+    description: >-
+      Compile a dynamic-resolution code slice centered on an entry cell.
+      Returns full patchable code along the call trace (outer docstrings
+      stripped), AST skeletons with docstrings one or more hops out, and
+      laconic background summaries. Supports indexed source cells
+      ('src/app.py:func:main:start', 'frontend/src/App.tsx:func:App:start')
+      and YAML files ('config.yaml' or 'config.yaml:top:key:start').
+      If a cell shows [TRACE_TRUNCATED], re-read with a closer entry or
+      trace_exclude_paths.
+    inputSchema:
+      type: object
+      properties:
+        entry:
+          type: string
+          description: Focal cell key (e.g. 'src/app.py:func:main:start') or YAML path (e.g. 'config.yaml').
+        trace_depth:
+          type: integer
+          default: 1
+          description: Call-graph hops rendered at full fidelity.
+        trace_type:
+          type: string
+          enum: [linear, branching, loops, all]
+          default: linear
+          description: Execution width followed during full-fidelity trace.
+        ast_layers:
+          type: integer
+          default: 1
+          description: Layers beyond the full trace rendered as signature+docstring skeletons.
+        laconic_background_layers:
+          type: integer
+          default: 0
+          description: Layers beyond skeletons rendered as one-line summaries.
+        max_characters:
+          type: integer
+          default: 50000
+          description: Whitespace-excluded character budget.
+        trace_exclude_paths:
+          type: array
+          items: { type: string }
+          description: Cell ids to prune from the slice.
+        trace_keep:
+          type: array
+          items: { type: string }
+          description: Cell ids pinned to full fidelity regardless of depth or budget.
+        include_files:
+          type: array
+          items: { type: string }
+          description: Extra non-code files to append verbatim.
+      required: [entry]
+
+  - name: cellsmith_patch
+    description: >-
+      Apply surgical cell revisions and file operations transactionally with a
+      mandatory changelog. Batch all cohesive revisions for a milestone or
+      logical change into one patch payload instead of micro-patching single
+      cells across many calls. Comment syntax (# vs //) is resolved from
+      filename automatically via LanguageSpec. Use bare cell IDs without
+      filename prefixes (e.g. 'func:main:start', 'imports:start'); emit
+      complete non-empty cells in `code_content` for CELL_PATCH and plain
+      non-empty unmarked code in `code_content` for
+      CELL_CREATE/REPLACE/FILE_CREATE (missing or empty `code_content` is
+      rejected with 400). A 'STATUS: 200 OK' response guarantees AST syntax
+      validation, marker re-alignment, and post-patch startup smoke checks
+      succeeded—trust 200 OK instead of re-reading patched files. On '207
+      PARTIAL', earlier OK revisions remain applied and a failure halts only
+      subsequent revisions on that same file—re-emit ONLY the failed
+      revision(s) plus any skipped revisions on that file.
+    inputSchema:
+      type: object
+      properties:
+        patch_name:
+          type: string
+          description: Optional filename for archival under .cellsmith/patches/.
+        revisions:
+          type: array
+          description: Ordered list of surgical edits and file operations.
+          items:
+            type: object
+            properties:
+              filename:
+                type: string
+                description: "Workspace-relative target file path (e.g. 'src/app.py', 'frontend/src/App.tsx')."
+              revision_type:
+                type: string
+                enum: [CELL_PATCH, CELL_CREATE, REPLACE, FILE_CREATE, FILE_MOVE, FILE_DELETE, ARCHIVE]
+                description: "Operation: CELL_PATCH (replace one cell; requires cell_id + code_content), CELL_CREATE (insert new function/class/method/block; requires non-empty code_content, optional append_after), FILE_CREATE (new file; requires code_content), REPLACE (rewrite whole file; requires code_content), FILE_MOVE (rename/move; requires new_filename), FILE_DELETE (recoverable delete to .cellsmith/archive/), or ARCHIVE (retire file to .cellsmith/archive/)."
+              cell_id:
+                type: string
+                description: "Required for CELL_PATCH. Bare marker ID without filename prefix (e.g. 'func:main:start', 'method:Cls.run:start', 'imports:start', 'top:key:start')."
+              code_content:
+                type: string
+                description: "STRICTLY REQUIRED (non-empty string) for CELL_PATCH, CELL_CREATE, REPLACE, and FILE_CREATE—omitting it rejects the patch (400). For CELL_PATCH: emit the complete cell (never a partial diff), preserving class/method indentation; ':start'/':end' markers are auto-aligned if omitted. For CELL_CREATE: plain unmarked code only (no cell markers), indented to match the enclosing class if appending after a method or class_header. For REPLACE and FILE_CREATE: plain unmarked file source (empty allowed only for __init__.py, .gitkeep, py.typed)."
+              new_filename:
+                type: string
+                description: "Required for FILE_MOVE. Workspace-relative destination path."
+              append_after:
+                type: string
+                description: "Optional for CELL_CREATE. Bare marker ID after which to insert (e.g. 'imports:end', 'func:helper:end', 'method:Cls.run:end'). ':end' is assumed when omitted (e.g. 'imports' -> 'imports:end'), ':start' resolves to ':end', and unique partial names resolve to the matching ':end' marker with a rollback hint if inferred; ambiguous matches fail closed (409). Omit to insert before module:main_guard or at EOF."
+            required: [filename, revision_type]
+        changelog:
+          type: array
+          description: Required blocking gate describing the final state achieved.
+          items:
+            type: object
+            properties:
+              change_type:
+                type: string
+                enum: [new_feature, correcting_implementation, bug_fix, refactor, schema_migration]
+                description: "Category of change."
+              summary:
+                type: string
+                description: "One concise affirmative sentence describing the final state achieved."
+              details:
+                type: array
+                items: { type: string }
+                description: "Optional granular technical bullet points."
+              author:
+                type: string
+                description: "Optional model or agent identifier."
+            required: [change_type, summary]
+        telemetry:
+          type: boolean
+          default: false
+          description: Wrap patched cells in ephemeral @focal_trace decorators.
+        post_patch_read:
+          type: object
+          description: Optional read_request executed automatically after a clean 200 OK patch.
+        run_smoke_test:
+          type: boolean
+          default: true
+          description: Run the server-configured smoke-test command after a clean patch.
+        smoke_test_cmd:
+          type: string
+          description: Optional custom smoke-test command (only honored when enabled on the server).
+      required: [revisions, changelog]
+
+  - name: cellsmith_rollback
+    description: >-
+      Idempotently roll back all or selected files from a previously applied
+      patch transaction using immutable pre-flight baselines.
+    inputSchema:
+      type: object
+      properties:
+        patch_name:
+          type: string
+          description: Filed patch filename (see cellsmith_status for filed names).
+        targets:
+          type: array
+          items: { type: string }
+          description: Specific relative file paths to revert, or ['all'] (default).
+      required: [patch_name]
+
+  - name: cellsmith_annotate
+    description: >-
+      Strip and freshly re-annotate supported workspace files using language-native
+      agent pointer headers and refresh CELLSMITH_PATCH_SCHEMA.md at the workspace root.
+    inputSchema:
+      type: object
+      properties:
+        target:
+          type: string
+          default: "."
+          description: Workspace-relative file or directory to annotate.
+        promote_docstrings:
+          type: boolean
+          default: false
+          description: Opt-in promotion of multi-line leading comments above docstring-less Python defs into docstrings.
+
+  - name: cellsmith_telemetry
+    description: >-
+      Inspect runtime @focal_trace logs from .agents/logs/focal_session.jsonl
+      or strip all ephemeral telemetry instrumentation before finishing.
+    inputSchema:
+      type: object
+      properties:
+        action:
+          type: string
+          enum: [read_logs, finalize]
+          description: Read trace records or strip @focal_trace decorators.
+        tail_lines:
+          type: integer
+          default: 50
+          description: Maximum trailing JSONL trace records to return for read_logs.
+        cell_id:
+          type: string
+          description: Optional cell_id substring filter for read_logs.
+      required: [action]
+
+  - name: cellsmith_test
+    description: >-
+      Run workspace-confined tests or typechecks without shell execution
+      (pytest, tsc, vitest, jest, cargo, go, maven, gradle). Pass a command
+      string via cmdline (e.g. 'tests/test_db.py -q', 'tsc', 'src/App.test.tsx')
+      or tokenized args, with optional runner and subdir. Runner is inferred
+      automatically from cmdline/targets/workspace manifests when runner='auto'.
+      All paths and path-taking flags are confined to the workspace root.
+    inputSchema:
+      type: object
+      properties:
+        runner:
+          type: string
+          enum: [auto, pytest, tsc, vitest, jest, cargo, go, maven, gradle]
+          default: auto
+          description: "Test/typecheck runner ('auto' infers from cmdline, file extensions, or workspace manifests)."
+        cmdline:
+          type: string
+          description: "Runner arguments as a command string (e.g. 'tests/test_a.py -q', 'pytest tests/ -q', 'tsc', 'vitest src/App.test.tsx'). Redundant leading tool names are stripped automatically."
+        args:
+          type: array
+          items: { type: string }
+          description: "Pre-tokenized runner arguments (e.g. ['tests/', '-q']). Alternative to cmdline."
+        subdir:
+          type: string
+          description: "Optional workspace-relative working subdirectory (e.g. 'frontend')."
+        timeout:
+          type: integer
+          default: 120
+          description: "Maximum execution time in seconds (clamped to 1..600)."
+        max_chars:
+          type: integer
+          default: 12000
+          description: "Maximum combined stdout/stderr characters returned (clamped to 500..50000)."
+
+  - name: cellsmith_batch
+    description: >-
+      Execute an ordered list of CellSmith operations in a single tool call.
+      Use for multi-cell reads, survey+read discovery, patch+test verification,
+      or telemetry repro loops. Stops on error by default (trailing telemetry
+      steps still execute after a test failure).
+    inputSchema:
+      type: object
+      properties:
+        ops:
+          type: array
+          description: Ordered list of operations to run (max 32).
+          items:
+            type: object
+            properties:
+              op:
+                type: string
+                enum: [survey, read, patch, test, rollback, annotate, telemetry, status]
+                description: Target CellSmith operation name.
+              args:
+                type: object
+                description: Arguments matching the target operation's inputSchema.
+            required: [op, args]
+        stop_on_error:
+          type: boolean
+          default: true
+          description: Halt remaining dependent ops on a step error or test failure.
+        max_characters:
+          type: integer
+          description: Optional character budget cap applied to read ops in this batch.
+      required: [ops]
+
+  - name: cellsmith_status
+    description: >-
+      Report CellSmith version, pinned workspace root, detected languages and
+      test runners, smoke-test configuration, and filed patches for rollback.
+    inputSchema:
+      type: object
+      properties: {}
+
+# %% [top:tools:end]
+# %% [top:resources:start]
+resources:
+  - uri: cellsmith://schema
+    name: CellSmith Patch Schema
+    description: Full CellSmith patch contract, cell markers, read API, and rollback rules.
+    mimeType: text/markdown
+  - uri: cellsmith://changelog
+    name: CellSmith Changelog
+    description: Recent applied change records from CHANGELOG.cellsmith.jsonl.
+    mimeType: application/x-ndjson
+  - uri: cellsmith://status
+    name: Workspace Status
+    description: Current server version, root path, and filed patch list.
+    mimeType: application/json
+# %% [top:resources:end]

@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/telemetry.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
 """Ephemeral focal telemetry: inject, read, and strip `@focal_trace`.
 
@@ -26,7 +28,7 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Set, Tuple
 
 from cellsmith.constants import load_template
-from cellsmith.files import iter_target_files
+from cellsmith.files import extract_marker_id, iter_target_files
 # %% [imports:end]
 
 # %% [module:init:2:start]
@@ -93,6 +95,7 @@ def _decorated_targets(source: str, cell_ids: Optional[Set[str]]) -> List[Tuple[
     tree = ast.parse(source)
     found: List[Tuple[int, str, str]] = []
 
+    # %% [func:_decorated_targets.walk:start]
     def walk(node: ast.AST, class_name: str, depth: int) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.ClassDef):
@@ -106,6 +109,7 @@ def _decorated_targets(source: str, cell_ids: Optional[Set[str]]) -> List[Tuple[
                     if cell_ids is None or cell_id in cell_ids:
                         found.append((child.lineno, child.col_offset, cell_id))
                 walk(child, "", depth + 1)
+    # %% [func:_decorated_targets.walk:end]
 
     walk(tree, "", 0)
     return [(lineno, " " * col, cell_id) for lineno, col, cell_id in found]
@@ -156,26 +160,22 @@ def instrument_file(filepath: Path, cell_ids: Optional[Iterable[str]] = None) ->
 
     lines = source.splitlines(keepends=True)
     added = 0
-    # Bottom-up so earlier line numbers stay valid.
     for lineno, indent, cell_id in sorted(targets, reverse=True):
         index = lineno - 1
         if _already_traced(lines, index, indent):
             continue
-        # Decorators must sit above any that are already there.
         insert_at = index
         probe = index - 1
         while probe >= 0 and (
-            lines[probe].strip().startswith("@") or not lines[probe].strip()
+            lines[probe].strip().startswith("@")
+            or not lines[probe].strip()
             or lines[probe].strip().startswith("# %% [")
         ):
             if lines[probe].strip().startswith("@"):
                 insert_at = probe
             probe -= 1
-        # Sit above the cell's own :start marker, so the decorator is outside
-        # the cell. A later CELL_PATCH replaces :start through :end and would
-        # otherwise strip the instrumentation the agent never emitted.
-        start_marker = f"# %% [{cell_id}:start]"
-        if insert_at > 0 and lines[insert_at - 1].strip() == start_marker:
+        start_id = f"{cell_id}:start"
+        if insert_at > 0 and extract_marker_id(lines[insert_at - 1]) == start_id:
             insert_at -= 1
         lines.insert(insert_at, f'{indent}@{DECORATOR}(cell_id="{cell_id}")\n')
         added += 1

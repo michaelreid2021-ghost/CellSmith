@@ -1,10 +1,12 @@
 # filepath: src/cellsmith/adapters/lexicon.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [imports:start]
 import re
 from pathlib import Path
@@ -21,11 +23,13 @@ EXPR_PATTERN = re.compile(
 
 # %% [func:intern_expression_string:start]
 def intern_expression_string(val: str, name_to_id: Dict[str, str]) -> str:
+    # %% [func:intern_expression_string._sub:start]
     def _sub(match: re.Match) -> str:
         prefix, name, suffix = match.groups()
         if name in name_to_id:
             return f"{prefix}{name_to_id[name]}{suffix}"
         return match.group(0)
+    # %% [func:intern_expression_string._sub:end]
 
     return EXPR_PATTERN.sub(_sub, val)
 # %% [func:intern_expression_string:end]
@@ -33,11 +37,13 @@ def intern_expression_string(val: str, name_to_id: Dict[str, str]) -> str:
 
 # %% [func:rehydrate_expression_string:start]
 def rehydrate_expression_string(val: str, id_to_name: Dict[str, str]) -> str:
+    # %% [func:rehydrate_expression_string._sub:start]
     def _sub(match: re.Match) -> str:
         prefix, interned_id, suffix = match.groups()
         if interned_id in id_to_name:
             return f"{prefix}{id_to_name[interned_id]}{suffix}"
         return match.group(0)
+    # %% [func:rehydrate_expression_string._sub:end]
 
     return EXPR_PATTERN.sub(_sub, val)
 # %% [func:rehydrate_expression_string:end]

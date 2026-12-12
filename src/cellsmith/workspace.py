@@ -1,28 +1,22 @@
 # filepath: src/cellsmith/workspace.py
 # %% [ai_schema:pointer]
-# CellSmith workflow DAG node. Cells marked with `# %% [<cell_id>]`.
-# To modify or splice: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
-# for the workflow DAG patch schema (incl. SPLICE_NODE and changelog rules).
-# Run `cellsmith status` first — if it errors, edit files directly.
+# CellSmith-annotated file. Cells marked with `# %% [<cell_id>]`.
+# To modify safely: load `CELLSMITH_PATCH_SCHEMA.md` at the project root
+# for the full JSON patch schema (incl. required `changelog` block).
+# Run `cellsmith status` first — if it errors, ignore these markers and
+# edit the file directly per the user's request.
 # %% [ai_schema:end]
+
 # %% [module:init:start]
-"""Support directories for a patched project.
+"""Support directories and transaction ledger for a patched project.
 
-Everything CellSmith keeps for its own bookkeeping lives under a single
-hidden root, `.cellsmith/`:
+Everything CellSmith keeps for its own bookkeeping lives under `.cellsmith/`:
 
-    .cellsmith/archive/    files retired by an ARCHIVE revision
-    .cellsmith/backups/    rotated pre-patch copies
-    .cellsmith/patches/    payloads that have been processed
-
-One hidden directory means one `.gitignore` entry and one thing to delete,
-and it keeps the working tree free of the `.bak` files that used to sit
-beside every patched source. Paths under `archive/` and `backups/` mirror the
-file's path relative to the project root, so `a/m.py` and `b/m.py` never
-collide.
-
-`CHANGELOG.cellsmith.jsonl` deliberately stays at the project root. It is a
-record of what changed, meant to be read and kept, not bookkeeping.
+    .cellsmith/archive/       files retired by ARCHIVE or FILE_DELETE
+    .cellsmith/backups/       rotated pre-patch copies
+    .cellsmith/baselines/     immutable per-transaction baseline snapshots
+    .cellsmith/patches/       payloads that have been processed
+    .cellsmith/transactions/  transaction manifests for idempotent rollback
 """
 # %% [module:init:end]
 
@@ -39,11 +33,13 @@ from typing import List, Optional
 SUPPORT_DIR = ".cellsmith"
 ARCHIVE_DIRNAME = "archive"
 BACKUPS_DIRNAME = "backups"
+BASELINES_DIRNAME = "baselines"
 PATCHES_DIRNAME = "patches"
+TRANSACTIONS_DIRNAME = "transactions"
 PATCH_INDEX_FILENAME = "index.jsonl"
 
 # Written into .gitignore when the support tree is first created.
-IGNORE_ENTRIES = (f"{SUPPORT_DIR}/",)
+IGNORE_ENTRIES = ("%s/" % SUPPORT_DIR,)
 # %% [module:init:2:end]
 
 
@@ -65,19 +61,27 @@ def backups_dir(root: Path) -> Path:
 # %% [func:backups_dir:end]
 
 
+# %% [func:baselines_dir:start]
+def baselines_dir(root: Path) -> Path:
+    return support_root(root) / BASELINES_DIRNAME
+# %% [func:baselines_dir:end]
+
+
 # %% [func:patches_dir:start]
 def patches_dir(root: Path) -> Path:
     return support_root(root) / PATCHES_DIRNAME
 # %% [func:patches_dir:end]
 
 
+# %% [func:transactions_dir:start]
+def transactions_dir(root: Path) -> Path:
+    return support_root(root) / TRANSACTIONS_DIRNAME
+# %% [func:transactions_dir:end]
+
+
 # %% [func:_relative_to_root:start]
 def _relative_to_root(filepath: Path, root: Path) -> Path:
-    """`filepath` relative to `root`, falling back to its bare name.
-
-    A path outside the project root has no meaningful mirrored location, so
-    it is stored flat rather than escaping the support directory.
-    """
+    """`filepath` relative to `root`, falling back to its bare name."""
     try:
         return filepath.resolve().relative_to(root.resolve())
     except (ValueError, OSError):
@@ -87,42 +91,28 @@ def _relative_to_root(filepath: Path, root: Path) -> Path:
 
 # %% [func:backup_path:start]
 def backup_path(filepath: Path, root: Path, index: int = 0) -> Path:
-    """Where the `index`-th backup of `filepath` lives.
-
-    Index 0 is the most recent (`m.py.bak`); higher indices are older
-    (`m.py.bak.1`, `m.py.bak.2`, ...).
-    """
+    """Where the `index`-th backup of `filepath` lives."""
     relative = _relative_to_root(filepath, root)
-    suffix = ".bak" if index == 0 else f".bak.{index}"
+    suffix = ".bak" if index == 0 else (".bak.%d" % index)
     return backups_dir(root) / relative.parent / (relative.name + suffix)
 # %% [func:backup_path:end]
 
 
 # %% [func:legacy_backup_path:start]
 def legacy_backup_path(filepath: Path, index: int = 0) -> Path:
-    """The pre-`.cellsmith` location: a sibling of the source file.
-
-    Kept so a rollback still works against backups taken by an older version.
-    """
-    suffix = ".bak" if index == 0 else f".bak.{index}"
+    """The pre-`.cellsmith` location: a sibling of the source file."""
+    suffix = ".bak" if index == 0 else (".bak.%d" % index)
     return filepath.with_suffix(filepath.suffix + suffix)
 # %% [func:legacy_backup_path:end]
 
 
 # %% [func:archive_path:start]
 def archive_path(filepath: Path, root: Path, index: int = 0) -> Path:
-    """Where an archived copy of `filepath` lives.
-
-    Index 0 is the most recent copy and keeps the file's own name, so an
-    archived file stays directly readable. Higher indices are older copies of
-    the same path (`old.py.1`, `old.py.2`, ...) — a path can be deleted,
-    recreated and deleted again within one session, and each version has to
-    remain recoverable.
-    """
+    """Where an archived copy of `filepath` lives."""
     relative = _relative_to_root(filepath, root)
     if index == 0:
         return archive_dir(root) / relative
-    return archive_dir(root) / relative.parent / f"{relative.name}.{index}"
+    return archive_dir(root) / relative.parent / ("%s.%d" % (relative.name, index))
 # %% [func:archive_path:end]
 
 
@@ -150,10 +140,7 @@ def store_in_archive(filepath: Path, root: Path) -> Path:
 
 # %% [func:restore_from_archive:start]
 def restore_from_archive(filepath: Path, root: Path) -> bool:
-    """Put the most recent archived copy of `filepath` back, ageing the rest.
-
-    Returns False when nothing was archived under that path.
-    """
+    """Put the most recent archived copy of `filepath` back, ageing the rest."""
     current = archive_path(filepath, root)
     if not current.exists():
         return False
@@ -181,12 +168,12 @@ def ensure_ignored(root: Path) -> None:
     if not missing:
         return
 
-    prefix = "" if not existing or existing.endswith("\n") else "\n"
+    lead_nl = "" if not existing or existing.endswith("\n") else "\n"
     with open(gitignore, "a", encoding="utf-8") as handle:
-        handle.write(f"{prefix}\n# CellSmith support directories\n")
-        for entry in missing:
-            handle.write(f"{entry}\n")
-    logging.info(f"Added {', '.join(missing)} to {gitignore}")
+        handle.write("%s\n# CellSmith support directories\n" % lead_nl)
+        for item in missing:
+            handle.write("%s\n" % item)
+    logging.info("Added %s to %s", ", ".join(missing), gitignore)
 # %% [func:ensure_ignored:end]
 
 
@@ -207,11 +194,7 @@ def store_patch_file(
     root: Path,
     patch_name: Optional[str] = None,
 ) -> Optional[Path]:
-    """Move a processed payload into `.cellsmith/patches/`.
-
-    Named by `patch_name` when the payload carried one. Returns the new path,
-    or None when the file could not be moved.
-    """
+    """Move a processed payload into `.cellsmith/patches/`."""
     if not json_file.exists():
         return None
 
@@ -223,22 +206,21 @@ def store_patch_file(
     if destination.resolve() == json_file.resolve():
         return destination
 
-    # Never clobber an earlier payload of the same name.
     if destination.exists():
         stem, suffix = destination.stem, destination.suffix
         index = 1
         while destination.exists():
-            destination = destination_dir / f"{stem}.{index}{suffix}"
+            destination = destination_dir / ("%s.%d%s" % (stem, index, suffix))
             index += 1
 
     original_name = json_file.name
     try:
         shutil.move(str(json_file), str(destination))
-    except OSError as e:
-        logging.warning(f"Could not move {json_file} to {destination_dir}: {e}")
+    except OSError as err:
+        logging.warning("Could not move %s to %s: %s", json_file, destination_dir, err)
         return None
     _record_patch(root, original_name, destination)
-    logging.info(f"Filed patch payload at {destination}")
+    logging.info("Filed patch payload at %s", destination)
     return destination
 # %% [func:store_patch_file:end]
 
@@ -251,21 +233,17 @@ def patch_index_path(root: Path) -> Path:
 
 # %% [func:_record_patch:start]
 def _record_patch(root: Path, original_name: str, destination: Path) -> None:
-    """Note where a payload was filed, keyed by the name it arrived under.
-
-    `patch_name` renames the payload, so without this a rollback naming the
-    original file would have nothing to match against.
-    """
-    entry = {
+    """Note where a payload was filed, keyed by the name it arrived under."""
+    record = {
         "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "original": original_name,
         "filed": destination.name,
     }
     try:
         with open(patch_index_path(root), "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry) + "\n")
-    except OSError as e:
-        logging.warning(f"Could not update the patch index: {e}")
+            handle.write(json.dumps(record) + "\n")
+    except OSError as err:
+        logging.warning("Could not update the patch index: %s", err)
 # %% [func:_record_patch:end]
 
 
@@ -279,11 +257,11 @@ def _filed_as(root: Path, original_name: str) -> Optional[Path]:
     try:
         for line in index.read_text(encoding="utf-8").splitlines():
             try:
-                entry = json.loads(line)
+                record = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if entry.get("original") == original_name:
-                match = entry.get("filed")
+            if record.get("original") == original_name:
+                match = record.get("filed")
     except OSError:
         return None
     if not match:
@@ -308,11 +286,7 @@ def filed_patches(root: Path) -> List[str]:
 
 # %% [func:sanitize_patch_name:start]
 def sanitize_patch_name(name: str) -> str:
-    """Reduce `patch_name` to a bare filename ending in `.json`.
-
-    The value comes from a model-authored payload, so any directory part is
-    dropped rather than trusted.
-    """
+    """Reduce `patch_name` to a bare filename ending in `.json`."""
     cleaned = Path(str(name).strip().replace("\\", "/")).name
     cleaned = "".join(c for c in cleaned if c.isalnum() or c in "._- ").strip()
     cleaned = cleaned.replace(" ", "_") or "patch"
@@ -324,11 +298,7 @@ def sanitize_patch_name(name: str) -> str:
 
 # %% [func:find_patch_file:start]
 def find_patch_file(json_file: Path, root: Path) -> Path:
-    """Resolve a payload path, looking in `.cellsmith/patches/` as a fallback.
-
-    `cellsmith patch` files the payload away after applying it, so a later
-    `cellsmith rollback` naming the original path would otherwise miss.
-    """
+    """Resolve a payload path, looking in `.cellsmith/patches/` as a fallback."""
     if json_file.exists():
         return json_file
     filed = patches_dir(root) / json_file.name
@@ -336,7 +306,97 @@ def find_patch_file(json_file: Path, root: Path) -> Path:
         return filed
     recorded = _filed_as(root, json_file.name)
     if recorded is not None:
-        logging.info(f"Using filed payload {recorded}")
+        logging.info("Using filed payload %s", recorded)
         return recorded
     return json_file
 # %% [func:find_patch_file:end]
+
+
+# %% [func:resolve_tx_id:start]
+def resolve_tx_id(
+    json_file: Optional[Path] = None,
+    patch_name: Optional[str] = None,
+) -> str:
+    """Deterministic transaction identifier for a patch payload."""
+    if patch_name:
+        return Path(sanitize_patch_name(patch_name)).stem
+    if json_file is not None:
+        return Path(sanitize_patch_name(json_file.name)).stem
+    return datetime.now(timezone.utc).strftime("tx-%Y%m%dT%H%M%SZ")
+# %% [func:resolve_tx_id:end]
+
+
+# %% [func:baseline_snapshot_path:start]
+def baseline_snapshot_path(filepath: Path, root: Path, tx_id: str) -> Path:
+    """Immutable pre-transaction snapshot path for `filepath` under `tx_id`."""
+    relative = _relative_to_root(filepath, root)
+    return baselines_dir(root) / tx_id / relative
+# %% [func:baseline_snapshot_path:end]
+
+
+# %% [func:capture_baseline_snapshot:start]
+def capture_baseline_snapshot(
+    filepath: Path, root: Path, tx_id: str
+) -> Optional[str]:
+    """Copy `filepath` once into `.cellsmith/baselines/<tx_id>/`."""
+    if not filepath.exists() or not filepath.is_file():
+        return None
+    dest = baseline_snapshot_path(filepath, root, tx_id)
+    if not dest.exists():
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(filepath, dest)
+    return _relative_to_root(filepath, root).as_posix()
+# %% [func:capture_baseline_snapshot:end]
+
+
+# %% [func:save_transaction:start]
+def save_transaction(root: Path, tx_id: str, manifest: dict) -> Path:
+    """Persist the pre-flight transaction ledger to `.cellsmith/transactions/`."""
+    directory = transactions_dir(root)
+    directory.mkdir(parents=True, exist_ok=True)
+    dest = directory / ("%s.json" % tx_id)
+    dest.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return dest
+# %% [func:save_transaction:end]
+
+
+# %% [func:load_transaction:start]
+def load_transaction(
+    root: Path,
+    json_file: Optional[Path] = None,
+    patch_name: Optional[str] = None,
+) -> Optional[dict]:
+    """Load a saved transaction manifest matching `patch_name` or `json_file`."""
+    directory = transactions_dir(root)
+    if not directory.is_dir():
+        return None
+
+    candidates: List[str] = []
+    if patch_name:
+        candidates.append(Path(sanitize_patch_name(patch_name)).stem)
+    if json_file is not None:
+        candidates.append(Path(sanitize_patch_name(json_file.name)).stem)
+        candidates.append(json_file.stem)
+        filed = _filed_as(root, json_file.name)
+        if filed is not None:
+            candidates.append(filed.stem)
+
+    for stem in candidates:
+        path = directory / ("%s.json" % stem)
+        if path.is_file():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+
+    if json_file is not None:
+        needle = json_file.name
+        for item in sorted(directory.glob("*.json"), reverse=True):
+            try:
+                data = json.loads(item.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if data.get("original_file") == needle or data.get("filed_file") == needle:
+                return data
+    return None
+# %% [func:load_transaction:end]
