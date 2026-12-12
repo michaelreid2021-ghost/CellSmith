@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.12", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # v10 creates a venv for this Python. ubuntu-latest's system Python is
+      # externally managed (PEP 668), so do not use `uv pip install --system`.
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+
+      - name: Confirm the selected Python
+        run: |
+          python -c 'import os, sys; want = tuple(int(part) for part in os.environ["PY"].split(".")); print(sys.version); assert sys.version_info[:2] == want'
+        env:
+          PY: ${{ matrix.python-version }}
+
+      - name: Install package and test dependencies
+        run: uv pip install -e ".[dev]"
+
+      - name: Verify release metadata
+        run: python scripts/check_release_assets.py
+
+      - name: Run test suite
+        run: pytest tests/ -q
+
+      - name: Verify CLI and MCP entrypoints
+        run: |
+          ver=$(python -c 'import cellsmith; print(cellsmith.__version__)')
+          test "$(cellsmith status)" = "available cellsmith ${ver}"
+          cellsmith mcp --help
+          cellsmith-mcp --help
+
+      - name: Build and verify wheel and sdist
+        run: |
+          uv build
+          python scripts/check_release_assets.py --dist dist
+          uvx twine check dist/*
+
+      - name: Install the built wheel into a clean venv
+        run: |
+          venv=$(mktemp -d)
+          uv venv --python "${{ matrix.python-version }}" "$venv"
+          wheel=$(ls dist/*.whl)
+          uv pip install --python "$venv/bin/python" "$wheel"
+          ver=$("$venv/bin/python" -c 'import cellsmith; print(cellsmith.__version__)')
+          test "$("$venv/bin/cellsmith" status)" = "available cellsmith ${ver}"
+          "$venv/bin/cellsmith" mcp --help
+          "$venv/bin/cellsmith-mcp" --help
+          "$venv/bin/python" -c '
+          from cellsmith.constants import load_template
+          from cellsmith.mcp.server import load_mcp_config
+          for name in (
+              "context_rules.txt",
+              "full_schema_header.txt",
+              "pointer_header.txt",
+              "skill_doc.md",
+              "telemetry_runtime.py.txt",
+          ):
+              text = load_template(name)
+              assert text.strip(), name
+          cfg = load_mcp_config()
+          assert cfg.get("tools"), "tools.yaml did not load tool definitions"
+          print("wheel import ok", ver)
+          '
