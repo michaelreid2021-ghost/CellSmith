@@ -20,6 +20,7 @@ all or selected `--targets` idempotently.
 import ast
 import json
 import logging
+import re
 import shutil
 import textwrap
 from datetime import datetime, timezone
@@ -628,6 +629,19 @@ def _validate_changelog(entries: list) -> list:
 # %% [func:_validate_changelog:end]
 
 
+# %% [module:init:append_after_re:start]
+# One anchor token. Commas and whitespace are the local-model copy loop.
+_APPEND_AFTER_RE = re.compile(r"^[^\s,]+$")
+# %% [module:init:append_after_re:end]
+
+
+# %% [func:append_after_is_well_formed:start]
+def append_after_is_well_formed(value: object) -> bool:
+    """True when `append_after` is a single marker token with no comma or whitespace."""
+    return isinstance(value, str) and _APPEND_AFTER_RE.fullmatch(value) is not None
+# %% [func:append_after_is_well_formed:end]
+
+
 # %% [func:_validate_revisions_preflight:start]
 def _validate_revisions_preflight(data: dict) -> None:
     """Fail closed before any disk write when code-bearing revisions lack valid content."""
@@ -653,6 +667,14 @@ def _validate_revisions_preflight(data: dict) -> None:
             raise ValueError(f"Revision [{idx}] must be an object.")
         rev_type = rev.get("revision_type")
         filename = rev.get("filename") or "<missing filename>"
+        if "append_after" in rev and rev.get("append_after") not in (None, ""):
+            anchor = rev.get("append_after")
+            if not append_after_is_well_formed(anchor):
+                raise ValueError(
+                    f"Revision [{idx}] ({rev_type} on {filename!r}) field 'append_after' "
+                    "must be a single marker id with no spaces or commas "
+                    f"(got {anchor!r}). Nothing written."
+                )
         if rev_type not in code_ops:
             continue
 
@@ -940,6 +962,25 @@ def apply_revisions(
                         f"cannot move {filename}: file does not exist. Check project tree.",
                         rel,
                     )
+                continue
+            try:
+                moved_text = target_file.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as err:
+                _fail(
+                    label,
+                    f"cannot move {filename} to {new_filename}: source is not valid UTF-8 ({err}). "
+                    "Filesystem left unchanged.",
+                    rel,
+                )
+                continue
+            syn_err = _validate_candidate_syntax(new_target, moved_text)
+            if syn_err:
+                _fail(
+                    label,
+                    f"FILE_MOVE of {filename} to {new_filename} failed syntax check for "
+                    f"{new_target.suffix or 'the destination'} ({syn_err}); filesystem left unchanged.",
+                    rel,
+                )
                 continue
             _snapshot_once(target_file)
             _snapshot_once(new_target)
