@@ -220,8 +220,38 @@ def _get_treesitter_parser(spec: LanguageSpec):
 # %% [func:_get_treesitter_parser:end]
 
 
+# %% [func:_is_benign_jsx_ampersand:start]
+def _is_benign_jsx_ampersand(node) -> bool:
+    """True for tree-sitter-tsx false positives on a bare `&` in JSX text.
+
+    `Branch & Send` is valid JSX. The TSX grammar splits that text into a
+    `jsx_text` node plus a sibling `ERROR` whose children are only the `&`
+    token and the following plain text. Real tag, expression, and token
+    errors are not this shape and still fail validation.
+    """
+    if node.type != "ERROR" or getattr(node, "is_missing", False):
+        return False
+    parent = getattr(node, "parent", None)
+    if parent is None or parent.type not in ("jsx_element", "jsx_fragment"):
+        return False
+    text = node.text.decode("utf-8", errors="replace") if node.text else ""
+    stripped = text.lstrip()
+    if not stripped.startswith("&"):
+        return False
+    if any(ch in text for ch in "<>{}"):
+        return False
+    allowed = {"&", "identifier", "jsx_text", "html_character_reference", "number"}
+    for child in node.children:
+        if getattr(child, "is_missing", False) or child.type not in allowed:
+            return False
+    return True
+# %% [func:_is_benign_jsx_ampersand:end]
+
+
 # %% [func:_first_error_location:start]
 def _first_error_location(node) -> Optional[Tuple[int, int, str]]:
+    if _is_benign_jsx_ampersand(node):
+        return None
     if node.type == "ERROR" or getattr(node, "is_missing", False):
         line, col = node.start_point
         kind = "missing token" if getattr(node, "is_missing", False) else "syntax error"
@@ -233,6 +263,156 @@ def _first_error_location(node) -> Optional[Tuple[int, int, str]]:
                 return found
     return None
 # %% [func:_first_error_location:end]
+
+
+# %% [func:_mask_jsx_text_ampersands:start]
+_JSX_BEFORE_WORDS = frozenset({"return", "yield", "throw", "case", "void", "typeof"})
+_JSX_BEFORE_CHARS = set("=([{,?:!+-*/%&|^~;>")
+_ENTITY_AT_RE = re.compile(r"&(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);")
+
+
+def _jsx_open_allowed(source: str, index: int) -> bool:
+    """True when `<` at `index` can start JSX rather than a comparison or generic."""
+    prev = index - 1
+    while prev >= 0 and source[prev] in " \t\n\r":
+        prev -= 1
+    if prev < 0:
+        return True
+    if source[prev] in _JSX_BEFORE_CHARS:
+        return True
+    end = prev + 1
+    while prev >= 0 and (source[prev].isalnum() or source[prev] == "_"):
+        prev -= 1
+    return source[prev + 1:end] in _JSX_BEFORE_WORDS
+
+
+def _skip_quoted(source: str, index: int) -> int:
+    """Index just after the quote that closes the string or template starting at `index`."""
+    quote = source[index]
+    i = index + 1
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return i + 1
+        i += 1
+    return n
+
+
+def _consume_jsx_tag(source: str, index: int) -> Tuple[int, bool, bool]:
+    """Consume a JSX tag starting at `<`. Returns `(end, self_closing, is_close)`."""
+    n = len(source)
+    is_close = index + 1 < n and source[index + 1] == "/"
+    j = index + 1
+    quote = ""
+    brace = 0
+    while j < n:
+        ch = source[j]
+        if quote:
+            if ch == "\\":
+                j += 2
+                continue
+            if ch == quote:
+                quote = ""
+            j += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            j += 1
+            continue
+        if ch == "{":
+            brace += 1
+        elif ch == "}" and brace:
+            brace -= 1
+        elif ch == ">" and brace == 0:
+            self_closing = (not is_close) and j > index and source[j - 1] == "/"
+            return j + 1, self_closing, is_close
+        j += 1
+    return n, False, is_close
+
+
+def _looks_like_jsx_open(source: str, index: int) -> bool:
+    if index + 1 >= len(source):
+        return False
+    nxt = source[index + 1]
+    if nxt == "/":
+        return False
+    if nxt == ">" or nxt.isalpha() or nxt in "_$":
+        return _jsx_open_allowed(source, index)
+    return False
+
+
+def _mask_jsx_text_ampersands(source: str) -> str:
+    """Same-length copy with bare `&` in JSX text replaced by spaces.
+
+    The copy is for the syntax parser only. Character and UTF-8 byte offsets
+    stay aligned with `source` because `&` and the replacement are both one byte.
+    Entities (`&amp;`), `&&`, strings, comments, and `{a & b}` expressions are left alone.
+    """
+    if "&" not in source:
+        return source
+    out = list(source)
+    n = len(source)
+    i = 0
+    mode = "code"
+    expr_depth = 0
+    jsx_depth = 0
+    while i < n:
+        ch = source[i]
+        if mode in ("code", "jsx_expr"):
+            if ch == "/" and i + 1 < n and source[i + 1] == "/":
+                nl = source.find("\n", i)
+                i = n if nl < 0 else nl
+                continue
+            if ch == "/" and i + 1 < n and source[i + 1] == "*":
+                end = source.find("*/", i + 2)
+                i = n if end < 0 else end + 2
+                continue
+            if ch in ("'", '"', "`"):
+                i = _skip_quoted(source, i)
+                continue
+            if ch == "<" and _looks_like_jsx_open(source, i):
+                nxt, self_closing, is_close = _consume_jsx_tag(source, i)
+                if is_close:
+                    jsx_depth = max(0, jsx_depth - 1)
+                elif not self_closing:
+                    jsx_depth += 1
+                mode = "jsx_text" if jsx_depth else "code"
+                i = nxt
+                continue
+            if mode == "jsx_expr":
+                if ch == "{":
+                    expr_depth += 1
+                elif ch == "}":
+                    expr_depth -= 1
+                    if expr_depth <= 0:
+                        mode = "jsx_text"
+                        expr_depth = 0
+            i += 1
+            continue
+        if ch == "{":
+            mode = "jsx_expr"
+            expr_depth = 1
+            i += 1
+            continue
+        if ch == "<":
+            nxt, self_closing, is_close = _consume_jsx_tag(source, i)
+            if is_close:
+                jsx_depth = max(0, jsx_depth - 1)
+                mode = "jsx_text" if jsx_depth else "code"
+            elif not self_closing:
+                jsx_depth += 1
+                mode = "jsx_text"
+            i = nxt
+            continue
+        if ch == "&" and _ENTITY_AT_RE.match(source, i) is None:
+            out[i] = " "
+        i += 1
+    return "".join(out)
+# %% [func:_mask_jsx_text_ampersands:end]
 
 
 # %% [func:validate_syntax_for_language:start]
@@ -259,12 +439,19 @@ def validate_syntax_for_language(filepath: Path, content: str) -> Optional[str]:
         return None
     if spec.ts_module:
         parser = _get_treesitter_parser(spec)
-        tree = parser.parse(content.encode("utf-8"))
+        # JSX text ampersands are masked only in this parse copy. The caller's
+        # string and any file on disk stay unchanged, and the mask is 1:1 so
+        # reported columns still refer to the original source.
+        parsed = content
+        if spec.name in ("tsx", "javascript"):
+            parsed = _mask_jsx_text_ampersands(content)
+        tree = parser.parse(parsed.encode("utf-8"))
         if tree.root_node.has_error:
             loc = _first_error_location(tree.root_node)
             if loc is not None:
                 return f"line {loc[0]}, col {loc[1]}: {loc[2]}"
-            return f"{spec.name} syntax error"
+            # Only benign JSX-text ampersand errors remain.
+            return None
         return None
     return None
 # %% [func:validate_syntax_for_language:end]
@@ -309,6 +496,12 @@ def _leading_attribute_start_line(siblings: list, idx: int, attr_types: frozense
             break
     return start_line
 # %% [func:_leading_attribute_start_line:end]
+
+
+# %% [module:init:const_threshold:start]
+# Short scalar consts stay unindexed so the gap sweep can group them.
+_CONST_INDEX_MIN_LINES = 5
+# %% [module:init:const_threshold:end]
 
 
 # %% [func:_extract_js_ts_cells:start]
@@ -413,14 +606,22 @@ def _extract_js_ts_cells(root, src_bytes: bytes) -> List[Tuple[str, int, int]]:
             if len(decls) == 1:
                 val = decls[0].child_by_field_name("value")
                 name_node = decls[0].child_by_field_name("name")
+                is_named = name_node is not None and name_node.type == "identifier"
                 if (
-                    name_node is not None
-                    and name_node.type == "identifier"
+                    is_named
                     and val is not None
                     and val.type in ("arrow_function", "function_expression", "generator_function")
                 ):
                     name = _sanitize_symbol(_node_text(src_bytes, name_node))
                     cells.append((f"func:{name}", start_line, end_line))
+                elif (
+                    is_named
+                    and inner.type == "lexical_declaration"
+                    and any(ch.type == "const" for ch in inner.children)
+                    and (end_line - start_line + 1) >= _CONST_INDEX_MIN_LINES
+                ):
+                    name = _sanitize_symbol(_node_text(src_bytes, name_node))
+                    cells.append((f"const:{name}", start_line, end_line))
         i += 1
 
     return cells
@@ -672,10 +873,9 @@ def plan_treesitter_insertions(lines: List[str], suffix: str) -> List[Tuple[int,
     src_bytes = source.encode("utf-8")
     parser = _get_treesitter_parser(spec)
     tree = parser.parse(src_bytes)
-    if tree.root_node.has_error:
-        loc = _first_error_location(tree.root_node)
-        detail = f"line {loc[0]}, col {loc[1]}: {loc[2]}" if loc else "syntax error"
-        raise SyntaxError(f"{spec.name} parse error ({detail})")
+    loc = _first_error_location(tree.root_node)
+    if loc is not None:
+        raise SyntaxError(f"{spec.name} parse error (line {loc[0]}, col {loc[1]}: {loc[2]})")
 
     raw_cells = extractor(tree.root_node, src_bytes)
     seen_counts: Dict[str, int] = {}

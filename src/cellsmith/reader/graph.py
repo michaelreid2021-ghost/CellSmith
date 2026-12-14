@@ -170,6 +170,14 @@ def _kind_of(cell_id: str) -> str:
         return "imports"
     if cell_id.startswith("top:"):
         return "yaml"
+    if cell_id == "header" or cell_id.startswith("header:"):
+        return "header"
+    if cell_id == "footer" or cell_id.startswith("footer:"):
+        return "footer"
+    if cell_id.startswith("gap:"):
+        return "gap"
+    if cell_id.startswith("const:"):
+        return "const"
     return "module"
 # %% [func:_kind_of:end]
 

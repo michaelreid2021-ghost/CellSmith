@@ -869,7 +869,8 @@ class CellSmithStressSuite(unittest.TestCase):
             annotate_file(cfg)
 
             cl = cell_list_report(root, "config.yaml")
-            self.assertIn("# best entry:  config.yaml:top:search_engines:start", cl)
+            self.assertIn("# best entry:  config.yaml:top:search_engines", cl)
+            self.assertNotIn("# best entry:  config.yaml:top:search_engines:start", cl)
 
             engine = CellSmithMCPServer(root=root)
             yaml_slice = engine.call_tool("cellsmith_read", {"entry": "config.yaml"})

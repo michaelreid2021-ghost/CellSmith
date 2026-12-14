@@ -5,7 +5,7 @@ Runnable on Python 3.10+ with the stdlib only. From the repository root:
 
     python scripts/check_release_assets.py
     python scripts/check_release_assets.py --dist dist
-    python scripts/check_release_assets.py --dist dist --tag v0.1.3
+    python scripts/check_release_assets.py --dist dist --tag v0.1.4
 """
 
 from __future__ import annotations

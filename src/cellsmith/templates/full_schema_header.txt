@@ -2,18 +2,20 @@
 # AI INSTRUCTIONS - PATCH SCHEMA:
 #
 # To modify this file, return a JSON response with the following structure.
-# When using CELL_PATCH, `cell_id` MUST be an exact marker that exists in the file.
-# Functions/classes/methods use paired markers: `func:name:start` / `func:name:end`
-# (likewise `class:X:start` and `method:Cls.x:start`). Patch the `:start` cell;
-# everything through the matching `:end` marker is replaced. Simple cells like
-# `imports` and `module:init` have a single marker with no suffix.
+# When using CELL_PATCH, `cell_id` is a bare id (`func:name`, `method:Cls.x`,
+# `imports`) or the same id with `:start`. Read and CELL_PATCH resolve a bare
+# id to the whole `:start`..`:end` span. `append_after` resolves a bare id to
+# that cell's `:end`. Every non-blank line belongs to a cell: `header` (before
+# the first cell), `gap:N` (between cells), `footer` (after the last cell), and
+# TS/JS `const:name` for a top-level const/export const of 5 lines or more.
+# Shorter consts are folded into the surrounding header, gap, or footer.
 #
 # {
 #   "revisions": [
 #     {
 #       "filename": "path/to/this/file.py",  # Or .yaml
 #       "revision_type": "CELL_PATCH",  # Or "REPLACE", "CELL_CREATE", "FILE_CREATE", "FILE_MOVE"
-#       "cell_id": "func:my_function:start",  # Match an exact marker (e.g. 'imports', 'func:x:start', 'method:Cls.x:start')
+#       "cell_id": "func:my_function",  # Bare id. ':start' is optional and means the same cell.
 #       "code_content": "# %% [func:my_function:start]\ndef my_function():\n    pass\n# %% [func:my_function:end]\n"
 #     }
 #   ],
@@ -41,15 +43,17 @@
 #                   its `:start` marker line and including the matching `:end`
 #                   marker — never a partial diff.
 #   * CELL_CREATE : To add new logic to an existing file. Plain code, no
-#                   markers. Optional `append_after`: an existing cell_id
-#                   (e.g. "func:top:end", "method:Cls.run:end") — the new
-#                   code is inserted right after that cell. Omitted: inserts
-#                   before `module:main_guard` (or EOF if none). To add a
-#                   METHOD, use append_after with a method of that class and
-#                   emit the code already indented for the class body.
+#                   markers. Optional `append_after`: one bare cell id (no
+#                   spaces or commas), e.g. "func:helper" or "method:Cls.run".
+#                   A bare id and a `:start` id both insert after that cell's
+#                   `:end`. Omitted: inserts before `module:main_guard` (or
+#                   EOF if none). To add a METHOD, append_after a method of
+#                   that class and emit the code already indented for the body.
 #   * FILE_CREATE : To create a brand new file. Plain code only — annotation
 #                   is handled by the tool, same as REPLACE.
-#   * FILE_MOVE   : To move/rename a file (requires 'new_filename' field).
+#   * FILE_MOVE   : To move/rename a file (requires 'new_filename'). The
+#                   destination extension is syntax-checked before the move.
+#                   Do not stage a `.tsx`/`.py` file as `.txt` to skip that.
 #   * FILE_DELETE : To delete a file. The file leaves the working tree,
 #                   but its content is kept in .cellsmith/archive/ so the
 #                   delete can be undone before the next commit.
@@ -58,12 +62,11 @@
 # Optional top-level `patch_name`: the payload is filed under this name in
 # .cellsmith/patches/ after it is applied.
 #
-# Nested (inner) functions have NO markers and are never patchable on their
-# own — they are part of their parent's cell. CELL_PATCH the parent.
-# Prefer nested functions only as a LAST RESORT (true closures). If you
-# encounter one that could be a module-level function or private method,
-# propose extracting it to the user ONCE — it makes the code directly
-# patchable. If the user declines, respect that and do not raise it again.
+# Nested helpers have their own markers (`func:outer.inner`, `method:Cls.x.helper`)
+# and are patched directly. Prefer module-level functions or private methods
+# unless a true closure over local state is required.
+# If `cell_list` ends with `unclaimed: N lines`, call `cellsmith_bug_report`
+# with a structural description and no source code. Do not raw-read the file.
 #
 # Optional: add a `post_patch_read` object ({"entry": "file.py:func:name"})
 # and the tool prints a focused re-read of the patched code after applying,
