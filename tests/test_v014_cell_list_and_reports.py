@@ -85,7 +85,8 @@ def test_bug_report_writes_stamped_markdown_outside_the_repo(tmp_path: Path):
     text = files[0].read_text(encoding="utf-8")
     assert files[0].name.endswith("_unclaimed_code_ts.md")
     assert f"id: {ack['logged']}" in text
-    assert f"cellsmith_version: {__version__}" in text
+    assert __version__ == "0.1.4"
+    assert "cellsmith_version: 0.1.4" in text
     assert "python_version:" in text
     assert "language_spec: typescript" in text
     assert "typescript" in text.split("loaded_grammars:", 1)[1].split("---", 1)[0]

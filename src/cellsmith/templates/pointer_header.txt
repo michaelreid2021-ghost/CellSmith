@@ -4,5 +4,9 @@
 # for the full JSON patch schema (incl. required `changelog` block).
 # Run `cellsmith status` first — if it errors, ignore these markers and
 # edit the file directly per the user's request.
+# Bare cell ids (`func:name`, `method:Cls.m`) address a whole cell. `append_after`
+# inserts after that cell's end. `header`, `gap:N`, `footer`, and TS/JS `const:name`
+# cells cover every other non-blank line. If `cell_list` prints `unclaimed: N lines`,
+# call `cellsmith_bug_report` — do not raw-read the file or stage it as `.txt`.
 # %% [ai_schema:end]
 

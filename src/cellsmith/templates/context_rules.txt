@@ -8,6 +8,9 @@
 # implementation) and preserved on AST skeletons (they are all you get).
 #
 # [TRACE_TRUNCATED] indicates dependencies that exceeded the read budget.
+# A bare cell id reads the whole cell. `append_after` inserts after its end.
+# If cell_list prints `unclaimed: N lines`, call cellsmith_bug_report.
+# Do not raw-read the file or rename it to `.txt` to bypass a syntax check.
 #
 # NEXT STEPS (Choose ONE):
 # 1. PATCH: If the code requiring modification is fully visible, generate your JSON patch.

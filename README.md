@@ -13,7 +13,7 @@ Standard coding agents waste context reading whole files and burn turns repairin
 
 ## Why CellSmith
 
-* **No diff anchor drift:** Agents address functions, methods, classes, interfaces, structs, and YAML blocks by stable cell IDs (`func:process:start`, `method:UserService.validate:start`, `interface:AppProps:start`) instead of reproducing unchanged context lines.
+* **No diff anchor drift:** Agents address functions, methods, classes, interfaces, structs, long TS/JS consts, and YAML blocks by stable bare cell IDs (`func:process`, `method:UserService.validate`, `const:api`, `interface:AppProps`) instead of reproducing unchanged context lines. Every non-blank line is in a cell (`header`, `gap:N`, and `footer` cover the rest).
 * **Cohesive multi-file transactions:** Batch `CELL_PATCH`, `CELL_CREATE`, `FILE_CREATE`, `REPLACE`, `FILE_MOVE`, `FILE_DELETE`, and `ARCHIVE` across languages in a single payload—backed by immutable pre-flight snapshots, AST syntax checks, automatic re-annotation, and one-command selective rollback.
 * **Dynamic context slicing (`cellsmith read`):** Render full code along the execution trace, signature+docstring skeletons one hop out, and one-line summaries in the far background—bounded strictly at cell boundaries.
 * **Workspace-confined execution (`cellsmith_test`):** Run `pytest`, `tsc`, `vitest`, `jest`, `cargo`, `go`, `maven`, and `gradle` with `shell=False` and every path/flag validated against the pinned workspace root—no unrestricted bash required.
@@ -93,6 +93,7 @@ cellsmith mcp --root /path/to/repo
 | `--allow-custom-smoke-test` | off | Allow clients to supply per-patch `smoke_test_cmd` |
 | `--no-test` | off | Disable `cellsmith_test` (and strip `test` from `cellsmith_batch`) |
 | `--test-python PATH` | auto (`.venv` → current) | Explicit Python interpreter for `pytest` runs |
+| `--bug-report-dir PATH` | `~/.cellsmith/bug_reports` | Where `cellsmith_bug_report` writes Markdown reports. Never a directory inside the workspace |
 
 ### Client Config Example
 
@@ -126,7 +127,8 @@ Pair the server with the laconic agent protocol in [skill_cellsmith_mcp.md](http
 
 | Tool | Role |
 | :--- | :--- |
-| `cellsmith_survey` | Workspace orientation without whole-file reads (`start_cells`, `tree`, `cell_list`, `raw_file`) |
+| `cellsmith_survey` | Workspace orientation without whole-file reads (`start_cells`, `tree`, `cell_list`, `raw_file`). `cell_list` is one bare id and line span per cell, plus `unclaimed: N lines` when coverage is short |
+| `cellsmith_bug_report` | Local parser/schema report (structural fields only, no source code) written outside the repo |
 | `cellsmith_read` | Dynamic-resolution call-graph slice (`full` trace + `AST` skeletons + `laconic` background) |
 | `cellsmith_patch` | Fail-closed transactional multi-file patching with mandatory changelog and smoke checks |
 | `cellsmith_test` | Shell-free, workspace-confined test/typecheck runner (`auto`, `pytest`, `tsc`, `vitest`, `jest`, `cargo`, `go`, `maven`, `gradle`) |
@@ -159,6 +161,10 @@ Pair the server with the laconic agent protocol in [skill_cellsmith_mcp.md](http
 # Cold-start orientation sequence (start_cells -> cell_list -> focused slice)
 cellsmith read --list-start-cell .
 cellsmith read --get-cell-list src/app.py .
+# header          L1-4
+# func:main       L6-20
+# const:api       L22-40
+# A trailing `unclaimed: N lines` row means file cellsmith_bug_report.
 cellsmith read --entry "src/app.py:func:main:start" --trace-depth 2 .
 
 # Project tree and non-code file inspection
@@ -229,10 +235,10 @@ Every patch payload requires `revisions` and at least one `changelog` entry:
 | Type | Required Fields | Notes |
 | :--- | :--- | :--- |
 | `CELL_PATCH` | `filename`, `cell_id`, `code_content` | Replaces one cell. Bare IDs or filename-prefixed IDs both work; bounding markers and comment prefixes (`#` vs `//`) auto-align. |
-| `CELL_CREATE` | `filename`, `code_content` | Plain unmarked code. Optional `append_after` assumes `:end` when omitted (`imports` → `imports:end`), resolves unique partial anchors with a rollback hint, and fails closed (`409`) on ambiguity. |
+| `CELL_CREATE` | `filename`, `code_content` | Plain unmarked code. Optional `append_after` is one bare cell id (no spaces or commas). A bare id and a `:start` id both insert after that cell's end, including a new method inside a class. Unique partial anchors resolve with a rollback hint. Ambiguous or missing anchors are rejected. |
 | `FILE_CREATE` | `filename`, `code_content` | Creates a new file (plain unmarked source; empty allowed only for `__init__.py`, `.gitkeep`, `py.typed`). |
 | `REPLACE` | `filename`, `code_content` | Full-file replacement with syntax validation and automatic re-annotation. |
-| `FILE_MOVE` | `filename`, `new_filename` | Moves/renames a file; fully reversible via `rollback`. |
+| `FILE_MOVE` | `filename`, `new_filename` | Moves/renames a file after the destination extension's syntax check. An invalid `.txt` → `.tsx` move is refused and the tree is left unchanged. Fully reversible via `rollback`. |
 | `FILE_DELETE` / `ARCHIVE` | `filename` | Removes from working tree while preserving versioned copy under `.cellsmith/archive/`. |
 | `SPLICE_NODE` | `filename`, `new_id` | Inserts a workflow DAG step, shifts downstream numeric prefixes, and rewires `runAfter` edges. |
 

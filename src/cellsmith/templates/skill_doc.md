@@ -6,7 +6,13 @@ paired cell markers:
 - **Top-level & nested scopes:** `# %% [func:name:start]`, `# %% [func:outer.inner:start]`,
   `# %% [class:Foo:start]`, `# %% [class_header:Foo:start]`, `# %% [method:Cls.x:start]`,
   `# %% [method:Cls.x.helper:start]`, `# %% [imports:start]`, `# %% [module:init:start]`,
-  `# %% [module:main_guard:start]`, `# %% [top:key:start]`.
+  `# %% [module:main_guard:start]`, `# %% [top:key:start]`, `# %% [const:api:start]`.
+- **Every non-blank line is a cell.** Lines the AST does not claim become
+  `header` (before the first cell), `gap:1`, `gap:2`, … (between cells), or
+  `footer` (after the last cell). A top-level TS/JS `const` / `export const`
+  of 5 lines or more is `const:<name>`; a shorter const stays inside the
+  surrounding `header`, `gap:N`, or `footer`. Arrow functions and function
+  expressions are `func:<name>` at any length.
 - **Preserved comments & opt-in docstring promotion:** Standalone `#` comments
   immediately preceding a cell are packed into `[comment:...]` on its `:start`
   marker and unpacked losslessly on `cellsmith strip`. Opt-in promotion of
@@ -61,10 +67,10 @@ cellsmith status
 |---|---|---|
 | `filename` | yes | Path relative to the patch target dir |
 | `revision_type` | yes | `REPLACE` \| `CELL_PATCH` \| `CELL_CREATE` \| `FILE_CREATE` \| `FILE_MOVE` \| `FILE_DELETE` \| `ARCHIVE` |
-| `cell_id` | for CELL_PATCH | Must match an existing `# %% [<cell_id>]` marker (including nested `func:a.b` or `method:Cls.x.helper` cells). For paired cells, target the `:start` marker |
+| `cell_id` | for CELL_PATCH | Bare id (`func:name`, `method:Cls.x`, `const:api`, `header`) or the same id with `:start`. Read and CELL_PATCH resolve a bare id to the whole `:start`..`:end` span. A missing or ambiguous id is rejected |
 | `code_content` | for patching | For `CELL_PATCH`: the **complete cell**, beginning with its `:start` marker and including the matching `:end` marker — never a partial diff. For `CELL_CREATE` / `REPLACE` / `FILE_CREATE`: **plain code only** — no markers, no schema header (annotation is applied automatically after a successful patch) |
-| `new_filename` | for FILE_MOVE | The destination path |
-| `append_after` | optional, CELL_CREATE | An existing `cell_id` (e.g. `func:top:end`, `method:Cls.run:end`); the new code is inserted immediately after that cell. A `:start` id resolves to its matching `:end`. Omitted: inserts before `module:main_guard`, or at EOF if there is none |
+| `new_filename` | for FILE_MOVE | The destination path. The destination extension's syntax checker runs before the rename. A `.txt` file that is not valid TSX/Python/etc. is refused and left in place |
+| `append_after` | optional, CELL_CREATE | One bare cell id with no spaces or commas (`func:helper`, `method:Cls.run`). A bare id and a `:start` id both insert after that cell's `:end`. A missing or ambiguous anchor is rejected. Omitted: inserts before `module:main_guard`, or at EOF if there is none |
 
 Tool selection (pick the laconic one):
 - `CELL_PATCH` — surgical updates to a specific function/class/method/nested helper/key
@@ -78,8 +84,9 @@ Tool selection (pick the laconic one):
 ### Placement, classes, decorators, and scoping
 
 - **Adding a method to a class:** use `CELL_CREATE` with `append_after` set to
-  an existing method of that class (e.g. `"method:UserService.validate:end"`)
-  and emit the code **already indented for the class body**. If a symbol already
+  a bare method id of that class (e.g. `"method:UserService.validate"`)
+  and emit the code **already indented for the class body**. The insert lands
+  after that method's `:end` and inside the class. If a symbol already
   exists in that scope, use `CELL_PATCH` rather than `CELL_CREATE`.
 - **Nested (inner) functions:** nested helpers receive lexically qualified
   markers (`func:outer.inner:start`, `method:Cls.x.helper:start`) and can be
@@ -115,7 +122,7 @@ cellsmith reannotate app.py
 ```
 
 After a successful patch, `cellsmith patch` automatically strips and
-re-annotates every touched `.py` and `.yaml` file so markers stay aligned.
+re-annotates every touched supported file so markers stay aligned.
 
 ### `changelog[]` — **BLOCKING GATE**
 
@@ -141,6 +148,21 @@ cellsmith read --get-file-contents docs.md .  # raw text, unsupported types only
 ```
 
 Cold start: `--list-start-cell` -> `--get-cell-list <file>` -> `read --entry`.
+
+`cell_list` prints one bare id and an inclusive line span per cell:
+
+```text
+header          L1-8
+func:request    L40-53
+const:api       L62-130
+```
+
+`:start` / `:end` are not repeated on those rows. `[unclosed]` appears only when
+a marker pair is missing its end. If any non-blank line is outside every cell,
+the report ends with `unclaimed: N lines`. That line is the trigger to call
+`cellsmith_bug_report` (category `unclaimed_code`) with a structural description
+and no source code. Do not raw-read the file, and do not rename it to `.txt`
+to skip `FILE_MOVE` syntax validation.
 
 ## Reading before you patch — `cellsmith read`
 
