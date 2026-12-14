@@ -220,8 +220,38 @@ def _get_treesitter_parser(spec: LanguageSpec):
 # %% [func:_get_treesitter_parser:end]
 
 
+# %% [func:_is_benign_jsx_ampersand:start]
+def _is_benign_jsx_ampersand(node) -> bool:
+    """True for tree-sitter-tsx false positives on a bare `&` in JSX text.
+
+    `Branch & Send` is valid JSX. The TSX grammar splits that text into a
+    `jsx_text` node plus a sibling `ERROR` whose children are only the `&`
+    token and the following plain text. Real tag, expression, and token
+    errors are not this shape and still fail validation.
+    """
+    if node.type != "ERROR" or getattr(node, "is_missing", False):
+        return False
+    parent = getattr(node, "parent", None)
+    if parent is None or parent.type not in ("jsx_element", "jsx_fragment"):
+        return False
+    text = node.text.decode("utf-8", errors="replace") if node.text else ""
+    stripped = text.lstrip()
+    if not stripped.startswith("&"):
+        return False
+    if any(ch in text for ch in "<>{}"):
+        return False
+    allowed = {"&", "identifier", "jsx_text", "html_character_reference", "number"}
+    for child in node.children:
+        if getattr(child, "is_missing", False) or child.type not in allowed:
+            return False
+    return True
+# %% [func:_is_benign_jsx_ampersand:end]
+
+
 # %% [func:_first_error_location:start]
 def _first_error_location(node) -> Optional[Tuple[int, int, str]]:
+    if _is_benign_jsx_ampersand(node):
+        return None
     if node.type == "ERROR" or getattr(node, "is_missing", False):
         line, col = node.start_point
         kind = "missing token" if getattr(node, "is_missing", False) else "syntax error"
@@ -264,7 +294,8 @@ def validate_syntax_for_language(filepath: Path, content: str) -> Optional[str]:
             loc = _first_error_location(tree.root_node)
             if loc is not None:
                 return f"line {loc[0]}, col {loc[1]}: {loc[2]}"
-            return f"{spec.name} syntax error"
+            # Only benign JSX-text ampersand errors remain.
+            return None
         return None
     return None
 # %% [func:validate_syntax_for_language:end]
@@ -309,6 +340,12 @@ def _leading_attribute_start_line(siblings: list, idx: int, attr_types: frozense
             break
     return start_line
 # %% [func:_leading_attribute_start_line:end]
+
+
+# %% [module:init:const_threshold:start]
+# Short scalar consts stay unindexed so the gap sweep can group them.
+_CONST_INDEX_MIN_LINES = 5
+# %% [module:init:const_threshold:end]
 
 
 # %% [func:_extract_js_ts_cells:start]
@@ -413,14 +450,22 @@ def _extract_js_ts_cells(root, src_bytes: bytes) -> List[Tuple[str, int, int]]:
             if len(decls) == 1:
                 val = decls[0].child_by_field_name("value")
                 name_node = decls[0].child_by_field_name("name")
+                is_named = name_node is not None and name_node.type == "identifier"
                 if (
-                    name_node is not None
-                    and name_node.type == "identifier"
+                    is_named
                     and val is not None
                     and val.type in ("arrow_function", "function_expression", "generator_function")
                 ):
                     name = _sanitize_symbol(_node_text(src_bytes, name_node))
                     cells.append((f"func:{name}", start_line, end_line))
+                elif (
+                    is_named
+                    and inner.type == "lexical_declaration"
+                    and any(ch.type == "const" for ch in inner.children)
+                    and (end_line - start_line + 1) >= _CONST_INDEX_MIN_LINES
+                ):
+                    name = _sanitize_symbol(_node_text(src_bytes, name_node))
+                    cells.append((f"const:{name}", start_line, end_line))
         i += 1
 
     return cells
@@ -672,10 +717,9 @@ def plan_treesitter_insertions(lines: List[str], suffix: str) -> List[Tuple[int,
     src_bytes = source.encode("utf-8")
     parser = _get_treesitter_parser(spec)
     tree = parser.parse(src_bytes)
-    if tree.root_node.has_error:
-        loc = _first_error_location(tree.root_node)
-        detail = f"line {loc[0]}, col {loc[1]}: {loc[2]}" if loc else "syntax error"
-        raise SyntaxError(f"{spec.name} parse error ({detail})")
+    loc = _first_error_location(tree.root_node)
+    if loc is not None:
+        raise SyntaxError(f"{spec.name} parse error (line {loc[0]}, col {loc[1]}: {loc[2]})")
 
     raw_cells = extractor(tree.root_node, src_bytes)
     seen_counts: Dict[str, int] = {}

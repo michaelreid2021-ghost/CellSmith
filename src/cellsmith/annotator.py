@@ -424,6 +424,218 @@ def _extract_marker_comments(
 # %% [func:_extract_marker_comments:end]
 
 
+# %% [class:_CellSpan:start]
+class _CellSpan:
+    """One paired cell over stripped source lines. `end` is exclusive."""
+
+    __slots__ = ("cell_id", "start", "end", "closed", "order")
+
+    def __init__(self, cell_id: str, start: int, end: int, closed: bool, order: int) -> None:
+        self.cell_id = cell_id
+        self.start = start
+        self.end = end
+        self.closed = closed
+        self.order = order
+# %% [class:_CellSpan:end]
+
+
+# %% [func:paired_cell_spans:start]
+def paired_cell_spans(insertions: List[Tuple[int, str]]) -> List[_CellSpan]:
+    """Pair `:start`/`:end` markers. A start with no later end is `closed=False`."""
+    starts: Dict[str, Tuple[int, int]] = {}
+    ends: Dict[str, int] = {}
+    order: List[str] = []
+    for idx, (lineno, marker) in enumerate(insertions):
+        cid = extract_marker_id(marker)
+        if not cid:
+            continue
+        if cid.endswith(":start"):
+            cell_id = cid[: -len(":start")]
+            if cell_id not in starts:
+                starts[cell_id] = (lineno, idx)
+                order.append(cell_id)
+        elif cid.endswith(":end"):
+            cell_id = cid[: -len(":end")]
+            ends.setdefault(cell_id, lineno)
+    spans: List[_CellSpan] = []
+    for cell_id in order:
+        start, idx = starts[cell_id]
+        end = ends.get(cell_id)
+        if end is None or end <= start:
+            spans.append(_CellSpan(cell_id, start, start, False, idx))
+        else:
+            spans.append(_CellSpan(cell_id, start, end, True, idx))
+    return spans
+# %% [func:paired_cell_spans:end]
+
+
+# %% [func:coverage_from_insertions:start]
+def coverage_from_insertions(
+    lines: List[str], insertions: List[Tuple[int, str]]
+) -> Tuple[int, int]:
+    """Return `(total_nonblank_lines, covered_nonblank_lines)` for stripped source."""
+    covered: Set[int] = set()
+    n = len(lines)
+    for span in paired_cell_spans(insertions):
+        if not span.closed:
+            continue
+        for lineno in range(span.start, span.end):
+            if 1 <= lineno <= n and lines[lineno - 1].strip():
+                covered.add(lineno)
+    total = sum(1 for line in lines if line.strip())
+    return total, len(covered)
+# %% [func:coverage_from_insertions:end]
+
+
+# %% [func:nonblank_coverage:start]
+def nonblank_coverage(lines: List[str], suffix: str) -> Tuple[int, int]:
+    """Coverage of `plan_insertions` over stripped source lines."""
+    return coverage_from_insertions(lines, plan_insertions(lines, suffix))
+# %% [func:nonblank_coverage:end]
+
+
+# %% [func:_span_contains:start]
+def _span_contains(outer: _CellSpan, inner: _CellSpan) -> bool:
+    if outer.cell_id == inner.cell_id or not outer.closed or not inner.closed:
+        return False
+    if outer.start <= inner.start and inner.end <= outer.end:
+        if (outer.start, outer.end) == (inner.start, inner.end):
+            return outer.order < inner.order
+        return True
+    return False
+# %% [func:_span_contains:end]
+
+
+# %% [func:_order_insertions:start]
+def _order_insertions(insertions: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+    """Sort markers so a bottom-up insert reproduces nesting.
+
+    End markers share a line inner-first (method ends before its class).
+    Start markers share a line outer-first. An end marker precedes a start
+    marker on the same line. Tree-sitter emits a parent's `:end` before its
+    children's markers; inserting that list in reverse shifts the class end
+    into the method body.
+    """
+    spans = paired_cell_spans(insertions)
+    depth = {
+        span.cell_id: sum(1 for other in spans if _span_contains(other, span))
+        for span in spans
+    }
+
+    # %% [func:_order_insertions._key:start]
+    def _key(item: Tuple[int, Tuple[int, str]]) -> Tuple[int, int, int, int]:
+        idx, (lineno, marker) = item
+        cid = extract_marker_id(marker) or ""
+        if cid.endswith(":end"):
+            base = cid[: -len(":end")]
+            return (lineno, 0, -depth.get(base, 0), -idx)
+        if cid.endswith(":start"):
+            base = cid[: -len(":start")]
+            return (lineno, 1, depth.get(base, 0), idx)
+        return (lineno, 2, 0, idx)
+    # %% [func:_order_insertions._key:end]
+
+    return [pair for _, pair in sorted(enumerate(insertions), key=_key)]
+# %% [func:_order_insertions:end]
+
+
+# %% [func:_format_cell_markers:start]
+def _format_cell_markers(
+    suffix: str, cell_id: str, start_line: int, end_exclusive: int, indent: str
+) -> List[Tuple[int, str]]:
+    spec = get_language_spec(suffix)
+    if spec is not None:
+        start = spec.format_marker(f"{cell_id}:start", indent=indent)
+        end = spec.format_marker(f"{cell_id}:end", indent=indent)
+    else:
+        start = f"{indent}# %% [{cell_id}:start]\n"
+        end = f"{indent}# %% [{cell_id}:end]\n"
+    return [(start_line, start), (end_exclusive, end)]
+# %% [func:_format_cell_markers:end]
+
+
+# %% [func:_unclaimed_gap_markers:start]
+def _unclaimed_gap_markers(
+    lines: List[str], insertions: List[Tuple[int, str]], suffix: str
+) -> List[Tuple[int, str]]:
+    """Wrap contiguous unclaimed non-blank spans in header, gap:N, or footer cells."""
+    spans = paired_cell_spans(insertions)
+    n = len(lines)
+    covered: Set[int] = set()
+    for span in spans:
+        if span.closed:
+            covered.update(range(max(span.start, 1), span.end))
+    for lo, hi in _knob_ranges(lines):
+        covered.update(range(lo, hi + 1))
+
+    regions: List[Tuple[int, int]] = []
+    region_start: Optional[int] = None
+    for lineno in range(1, n + 1):
+        if lineno in covered:
+            if region_start is not None:
+                regions.append((region_start, lineno))
+                region_start = None
+        elif region_start is None:
+            region_start = lineno
+    if region_start is not None:
+        regions.append((region_start, n + 1))
+
+    regions = [
+        (start, end)
+        for start, end in regions
+        if any(lines[i - 1].strip() for i in range(start, min(end, n + 1)))
+    ]
+    if not regions:
+        return []
+
+    closed = [span for span in spans if span.closed]
+    first_start = min((span.start for span in spans), default=n + 1)
+    last_end = max((span.end for span in closed), default=0)
+    used = {span.cell_id for span in spans}
+    gap_n = 0
+    markers: List[Tuple[int, str]] = []
+
+    # %% [func:_unclaimed_gap_markers._unique:start]
+    def _unique(base: str) -> str:
+        if base not in used:
+            used.add(base)
+            return base
+        seq = 2
+        while f"{base}:{seq}" in used:
+            seq += 1
+        cid = f"{base}:{seq}"
+        used.add(cid)
+        return cid
+    # %% [func:_unclaimed_gap_markers._unique:end]
+
+    for start, end in regions:
+        if not spans or end <= first_start:
+            cell_id = _unique("header")
+        elif start >= last_end:
+            cell_id = _unique("footer")
+        else:
+            gap_n += 1
+            cell_id = _unique(f"gap:{gap_n}")
+        indent = ""
+        for lineno in range(start, min(end, n + 1)):
+            raw = lines[lineno - 1]
+            if raw.strip():
+                indent = raw[: len(raw) - len(raw.lstrip(" \t"))]
+                break
+        markers.extend(_format_cell_markers(suffix, cell_id, start, end, indent))
+    return markers
+# %% [func:_unclaimed_gap_markers:end]
+
+
+# %% [func:_finalize_insertions:start]
+def _finalize_insertions(
+    lines: List[str], insertions: List[Tuple[int, str]], suffix: str
+) -> List[Tuple[int, str]]:
+    """Add gap cells for unclaimed lines, then order markers for a safe insert."""
+    return _order_insertions(insertions + _unclaimed_gap_markers(lines, insertions, suffix))
+# %% [func:_finalize_insertions:end]
+
+
 # %% [func:plan_insertions:start]
 def plan_insertions(lines: List[str], suffix: str) -> List[Tuple[int, str]]:
     """Return `(lineno, marker)` pairs in top-to-bottom nesting order."""
@@ -458,11 +670,12 @@ def plan_insertions(lines: List[str], suffix: str) -> List[Tuple[int, str]]:
             return []
         raw_insertions = plan_treesitter_insertions(lines, ext)
 
-    return [
+    filtered = [
         (lineno, marker)
         for lineno, marker in raw_insertions
         if not any(start <= lineno <= end for start, end in knob_ranges)
     ]
+    return _finalize_insertions(lines, filtered, ext)
 # %% [func:plan_insertions:end]
 
 
