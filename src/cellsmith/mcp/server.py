@@ -31,6 +31,7 @@ import yaml
 
 from cellsmith import __version__
 from cellsmith.annotator import annotate_file
+from cellsmith.bugreport import BugReportInbox, BugReportRejected, default_bug_report_dir
 from cellsmith.constants import POINTER_HEADER
 from cellsmith.files import iter_target_files
 from cellsmith.languages import detect_workspace_languages, is_any_marker_line
@@ -42,6 +43,7 @@ from cellsmith.mcp.resources import (
 )
 from cellsmith.patcher import (
     AmbiguousMarkerError,
+    append_after_is_well_formed,
     apply_revisions,
     rollback_revisions,
     write_skill_doc,
@@ -104,6 +106,7 @@ class CellSmithMCPServer:
         allow_custom_smoke_test: bool = False,
         allow_test: bool = True,
         test_python: Optional[Path] = None,
+        bug_report_dir: Optional[Path] = None,
     ) -> None:
         self.root = root.resolve()
         self.tools_config = tools_config
@@ -112,6 +115,8 @@ class CellSmithMCPServer:
         self.allow_custom_smoke_test = allow_custom_smoke_test
         self.allow_test = allow_test
         self.test_python = test_python
+        self.bug_report_dir = bug_report_dir
+        self._bug_inbox = BugReportInbox(bug_report_dir, workspace=self.root)
         self._config = load_mcp_config(tools_config)
         self._graph_cache: Optional[CellGraph] = None
         self._graph_fingerprint: Optional[Tuple[Tuple[str, int, int], ...]] = None
@@ -230,6 +235,15 @@ class CellSmithMCPServer:
                         f"Revision [{idx}] (FILE_MOVE on {filename!r}) is missing required field 'new_filename'."
                     )
 
+            if "append_after" in item and item.get("append_after") not in (None, ""):
+                anchor = item.get("append_after")
+                if not append_after_is_well_formed(anchor):
+                    raise ValueError(
+                        f"Revision [{idx}] ({rev_type} on {filename!r}) field 'append_after' "
+                        "must match ^[^\\s,]+$ (one marker id, no spaces or commas). "
+                        f"Got {anchor!r}."
+                    )
+
             if rev_type in code_ops:
                 if "code_content" not in item or item["code_content"] is None:
                     aliases = [k for k in ("content", "code", "new_code", "body") if k in item]
@@ -307,6 +321,7 @@ class CellSmithMCPServer:
             "cellsmith_test": self._handle_cellsmith_test,
             "cellsmith_batch": self._handle_cellsmith_batch,
             "cellsmith_status": self._handle_cellsmith_status,
+            "cellsmith_bug_report": self._handle_cellsmith_bug_report,
         }
         handler = handlers.get(name)
         if handler is None:
@@ -1010,6 +1025,15 @@ class CellSmithMCPServer:
         return header + "\n\n" + "\n\n".join(body_parts)
     # %% [method:CellSmithMCPServer._handle_cellsmith_batch:end]
 
+    # %% [method:CellSmithMCPServer._handle_cellsmith_bug_report:start]
+    def _handle_cellsmith_bug_report(self, args: Dict[str, Any]) -> str:
+        try:
+            ack = self._bug_inbox.log(args)
+        except BugReportRejected as err:
+            return f"STATUS: 400 REJECTED — {err}"
+        return json.dumps(ack)
+    # %% [method:CellSmithMCPServer._handle_cellsmith_bug_report:end]
+
     # %% [method:CellSmithMCPServer._handle_cellsmith_status:start]
     def _handle_cellsmith_status(self, _args: Dict[str, Any]) -> str:
         payload = {
@@ -1188,6 +1212,7 @@ def serve_mcp(
     allow_custom_smoke_test: bool = False,
     allow_test: bool = True,
     test_python: Optional[Path] = None,
+    bug_report_dir: Optional[Path] = None,
 ) -> None:
     """Configure stderr-only logging and run the CellSmith MCP server over stdio."""
     logging.basicConfig(
@@ -1204,6 +1229,7 @@ def serve_mcp(
         allow_custom_smoke_test=allow_custom_smoke_test,
         allow_test=allow_test,
         test_python=test_python,
+        bug_report_dir=bug_report_dir,
     )
     asyncio.run(_run_stdio(engine))
 # %% [func:serve_mcp:end]
@@ -1228,6 +1254,10 @@ def main() -> None:
         "--test-python", type=Path, default=None,
         help="Optional Python interpreter for pytest runs (defaults to workspace .venv or current interpreter)",
     )
+    parser.add_argument(
+        "--bug-report-dir", type=Path, default=None,
+        help=f"Directory for cellsmith_bug_report files (default: {default_bug_report_dir()})",
+    )
     args = parser.parse_args()
     serve_mcp(
         root=args.root,
@@ -1237,6 +1267,7 @@ def main() -> None:
         allow_custom_smoke_test=args.allow_custom_smoke_test,
         allow_test=not args.no_test,
         test_python=args.test_python,
+        bug_report_dir=args.bug_report_dir,
     )
 # %% [func:main:end]
 

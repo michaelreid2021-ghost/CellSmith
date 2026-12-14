@@ -13,8 +13,10 @@ tools:
     description: >-
       Orient inside the workspace without reading whole code files.
       Use mode='start_cells' first on a cold start, 'tree' for project layout,
-      'cell_list' for the table of contents of one indexed source/config file,
-      or 'raw_file' for non-indexed files (README.md, pyproject.toml, .txt, .json).
+      'cell_list' for one bare cell id per line with its line span (header, gap:N,
+      footer, and TS/JS const cells included). A trailing `unclaimed: N lines`
+      row means non-blank source is outside every cell; file cellsmith_bug_report.
+      Use 'raw_file' for non-indexed files (README.md, pyproject.toml, .txt, .json).
     inputSchema:
       type: object
       properties:
@@ -85,51 +87,29 @@ tools:
       logical change into one patch payload instead of micro-patching single
       cells across many calls. Comment syntax (# vs //) is resolved from
       filename automatically via LanguageSpec. Use bare cell IDs without
-      filename prefixes (e.g. 'func:main:start', 'imports:start'); emit
-      complete non-empty cells in `code_content` for CELL_PATCH and plain
-      non-empty unmarked code in `code_content` for
-      CELL_CREATE/REPLACE/FILE_CREATE (missing or empty `code_content` is
-      rejected with 400). A 'STATUS: 200 OK' response guarantees AST syntax
-      validation, marker re-alignment, and post-patch startup smoke checks
-      succeeded—trust 200 OK instead of re-reading patched files. On '207
-      PARTIAL', earlier OK revisions remain applied and a failure halts only
-      subsequent revisions on that same file—re-emit ONLY the failed
-      revision(s) plus any skipped revisions on that file.
+      filename prefixes (e.g. 'func:main', 'method:Store.get', 'imports');
+      read resolves a bare id to the :start..:end span, and append_after
+      resolves it to that cell's :end marker. Emit complete non-empty cells
+      in `code_content` for CELL_PATCH and plain non-empty unmarked code in
+      `code_content` for CELL_CREATE/REPLACE/FILE_CREATE (missing or empty
+      `code_content` is rejected with 400). `revisions` must contain at least
+      one item. `append_after` is a single marker token (no spaces or commas).
+      FILE_MOVE validates the destination extension's syntax before the rename.
+      A 'STATUS: 200 OK' response guarantees AST syntax validation, marker
+      re-alignment, and post-patch startup smoke checks succeeded—trust 200 OK
+      instead of re-reading patched files. On '207 PARTIAL', earlier OK
+      revisions remain applied and a failure halts only subsequent revisions
+      on that same file—re-emit ONLY the failed revision(s) plus any skipped
+      revisions on that file.
     inputSchema:
       type: object
       properties:
         patch_name:
           type: string
           description: Optional filename for archival under .cellsmith/patches/.
-        revisions:
-          type: array
-          description: Ordered list of surgical edits and file operations.
-          items:
-            type: object
-            properties:
-              filename:
-                type: string
-                description: "Workspace-relative target file path (e.g. 'src/app.py', 'frontend/src/App.tsx')."
-              revision_type:
-                type: string
-                enum: [CELL_PATCH, CELL_CREATE, REPLACE, FILE_CREATE, FILE_MOVE, FILE_DELETE, ARCHIVE]
-                description: "Operation: CELL_PATCH (replace one cell; requires cell_id + code_content), CELL_CREATE (insert new function/class/method/block; requires non-empty code_content, optional append_after), FILE_CREATE (new file; requires code_content), REPLACE (rewrite whole file; requires code_content), FILE_MOVE (rename/move; requires new_filename), FILE_DELETE (recoverable delete to .cellsmith/archive/), or ARCHIVE (retire file to .cellsmith/archive/)."
-              cell_id:
-                type: string
-                description: "Required for CELL_PATCH. Bare marker ID without filename prefix (e.g. 'func:main:start', 'method:Cls.run:start', 'imports:start', 'top:key:start')."
-              code_content:
-                type: string
-                description: "STRICTLY REQUIRED (non-empty string) for CELL_PATCH, CELL_CREATE, REPLACE, and FILE_CREATE—omitting it rejects the patch (400). For CELL_PATCH: emit the complete cell (never a partial diff), preserving class/method indentation; ':start'/':end' markers are auto-aligned if omitted. For CELL_CREATE: plain unmarked code only (no cell markers), indented to match the enclosing class if appending after a method or class_header. For REPLACE and FILE_CREATE: plain unmarked file source (empty allowed only for __init__.py, .gitkeep, py.typed)."
-              new_filename:
-                type: string
-                description: "Required for FILE_MOVE. Workspace-relative destination path."
-              append_after:
-                type: string
-                description: "Optional for CELL_CREATE. Bare marker ID after which to insert (e.g. 'imports:end', 'func:helper:end', 'method:Cls.run:end'). ':end' is assumed when omitted (e.g. 'imports' -> 'imports:end'), ':start' resolves to ':end', and unique partial names resolve to the matching ':end' marker with a rollback hint if inferred; ambiguous matches fail closed (409). Omit to insert before module:main_guard or at EOF."
-            required: [filename, revision_type]
         changelog:
           type: array
-          description: Required blocking gate describing the final state achieved.
+          description: Required blocking gate describing the final state achieved. Emit this before revisions.
           items:
             type: object
             properties:
@@ -148,6 +128,34 @@ tools:
                 type: string
                 description: "Optional model or agent identifier."
             required: [change_type, summary]
+        revisions:
+          type: array
+          minItems: 1
+          description: Ordered list of surgical edits and file operations. Must contain at least one revision.
+          items:
+            type: object
+            properties:
+              filename:
+                type: string
+                description: "Workspace-relative target file path (e.g. 'src/app.py', 'frontend/src/App.tsx')."
+              revision_type:
+                type: string
+                enum: [CELL_PATCH, CELL_CREATE, REPLACE, FILE_CREATE, FILE_MOVE, FILE_DELETE, ARCHIVE]
+                description: "Operation: CELL_PATCH (replace one cell; requires cell_id + code_content), CELL_CREATE (insert new function/class/method/block; requires non-empty code_content, optional append_after), FILE_CREATE (new file; requires code_content), REPLACE (rewrite whole file; requires code_content), FILE_MOVE (rename/move; requires new_filename; destination syntax is checked before the move), FILE_DELETE (recoverable delete to .cellsmith/archive/), or ARCHIVE (retire file to .cellsmith/archive/)."
+              cell_id:
+                type: string
+                description: "Required for CELL_PATCH. Bare cell ID without filename prefix (e.g. 'func:main', 'func:main:start', 'method:Cls.run', 'imports', 'top:key'). Read and CELL_PATCH resolve a bare id to the :start..:end span."
+              new_filename:
+                type: string
+                description: "Required for FILE_MOVE. Workspace-relative destination path. The destination extension's syntax checker runs before the move."
+              code_content:
+                type: string
+                description: "STRICTLY REQUIRED (non-empty string) for CELL_PATCH, CELL_CREATE, REPLACE, and FILE_CREATE—omitting it rejects the patch (400). Emit this before append_after. For CELL_PATCH: emit the complete cell (never a partial diff), preserving class/method indentation; ':start'/':end' markers are auto-aligned if omitted. For CELL_CREATE: plain unmarked code only (no cell markers), indented to match the enclosing class if appending after a method or class_header. For REPLACE and FILE_CREATE: plain unmarked file source (empty allowed only for __init__.py, .gitkeep, py.typed)."
+              append_after:
+                type: string
+                pattern: '^[^\s,]+$'
+                description: "Optional for CELL_CREATE. One bare cell id after which to insert (pattern ^[^\\s,]+$; no spaces or commas). Examples: 'imports', 'func:helper', 'method:Cls.run'. A bare id and a :start id both resolve to that cell's :end marker. Unique partial names resolve to the matching :end with a rollback hint. Ambiguous or missing anchors are rejected and nothing is written for that revision. Omit to insert before module:main_guard or at EOF."
+            required: [filename, revision_type]
         telemetry:
           type: boolean
           default: false
@@ -162,7 +170,7 @@ tools:
         smoke_test_cmd:
           type: string
           description: Optional custom smoke-test command (only honored when enabled on the server).
-      required: [revisions, changelog]
+      required: [changelog, revisions]
 
   - name: cellsmith_rollback
     description: >-
@@ -282,6 +290,44 @@ tools:
           type: integer
           description: Optional character budget cap applied to read ops in this batch.
       required: [ops]
+
+  - name: cellsmith_bug_report
+    description: >-
+      Record a local parser or schema failure so a stuck agent can proceed
+      without hiding the blind spot. Writes one Markdown file outside the
+      workspace (default ~/.cellsmith/bug_reports, override with the server
+      --bug-report-dir flag). Never paste proprietary source code: symptom,
+      syntactic_shape, and workaround_used are structural descriptions only.
+      Call this when cell_list ends with `unclaimed: N lines`, when a read
+      omits code you can see another way, or when a patch or grammar check
+      rejects a construct the file actually contains. Identical reports in
+      one server session return {"logged": "duplicate_suppressed"}.
+    inputSchema:
+      type: object
+      properties:
+        category:
+          type: string
+          enum: [unclaimed_code, read_blind_spot, patch_rejection, grammar_error, schema_friction]
+          description: Failure class. Do not include source code.
+        file_extension:
+          type: string
+          description: "Suffix of the file that exposed the failure, such as '.ts', '.tsx', or '.py'. Not the source."
+        affected_tool:
+          type: string
+          description: "Tool that failed or hid the code, such as 'cellsmith_read', 'cellsmith_patch', or 'cell_list'."
+        symptom:
+          type: string
+          description: "One or two factual sentences about what failed. Do not paste source code."
+        syntactic_shape:
+          type: string
+          description: "Structural description of the construct (for example 'trailing export const object with arrow methods'). Do NOT paste proprietary source code."
+        workaround_used:
+          type: string
+          description: "What you did to proceed, or 'none'. Do not paste source code."
+        file_path:
+          type: string
+          description: "Optional workspace-relative path used only as a session dedup key. It is never written into the report and must not contain source code."
+      required: [category, file_extension, affected_tool, symptom, syntactic_shape, workaround_used]
 
   - name: cellsmith_status
     description: >-

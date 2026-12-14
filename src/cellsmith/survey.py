@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from cellsmith.annotator import plan_insertions
+from cellsmith.annotator import coverage_from_insertions, paired_cell_spans, plan_insertions
 from cellsmith.constants import SUPPORTED_SUFFIXES
 from cellsmith.files import load_ignore_spec, strip_lines
 from cellsmith.languages import get_language_spec
@@ -348,7 +348,8 @@ def _entry_cell_for_file(filepath: Path) -> Optional[str]:
                 None,
             )
             return def_cell or init_cell
-        return ids[0] if ids else None
+        substantive = next((cid for cid in ids if not _is_navigation_cell(cid)), None)
+        return substantive or (ids[0] if ids else None)
 
     if ext in (".yaml", ".yml"):
         return ids[0] if ids else None
@@ -356,20 +357,19 @@ def _entry_cell_for_file(filepath: Path) -> Optional[str]:
     for preferred in ("func:main", "func:App", "func:default", "method:Main.main"):
         if preferred in ids:
             return preferred
-    non_import = next((cid for cid in ids if not cid.startswith("imports")), None)
-    return non_import or (ids[0] if ids else None)
+    substantive = next((cid for cid in ids if not _is_navigation_cell(cid)), None)
+    return substantive or (ids[0] if ids else None)
 # %% [func:_entry_cell_for_file:end]
 
 
-# %% [func:_cell_label:start]
-def _cell_label(lines: List[str], start: int, end: int, limit: int = 72) -> str:
-    """The first non-blank line of a cell span, for the cell list."""
-    for line in lines[start - 1: end - 1]:
-        if line.strip():
-            label = line.strip()
-            return label if len(label) <= limit else label[: limit - 1] + "…"
-    return ""
-# %% [func:_cell_label:end]
+# %% [func:_is_navigation_cell:start]
+def _is_navigation_cell(cell_id: str) -> bool:
+    """Cells that orient a file but are not a useful default entry point."""
+    return (
+        cell_id in ("header", "footer")
+        or cell_id.startswith(("header:", "footer:", "gap:", "imports"))
+    )
+# %% [func:_is_navigation_cell:end]
 
 
 # %% [func:_candidate_from_target:start]
@@ -640,6 +640,41 @@ def start_cell_report(target: Path) -> str:
 # %% [func:start_cell_report:end]
 
 
+# %% [func:format_cell_list:start]
+def format_cell_list(
+    rel: str,
+    lines: List[str],
+    insertions: List[Tuple[int, str]],
+    *,
+    lang_name: Optional[str] = None,
+    entry: Optional[str] = None,
+    read_hint: Optional[str] = None,
+) -> str:
+    """Bare cell ids with line spans. `[unclosed]` only for a broken marker pair.
+
+    Appends `unclaimed: N lines` when any non-blank source line sits in no cell.
+    """
+    spans = sorted(paired_cell_spans(insertions), key=lambda span: (span.start, span.order))
+    lang_suffix = f" [{lang_name}]" if lang_name else ""
+    out = [f"# CELLS: {rel} — {len(spans)} cell(s){lang_suffix}"]
+    if spans:
+        width = max(len(span.cell_id) for span in spans)
+        for span in spans:
+            if span.closed and span.end > span.start:
+                label = f"L{span.start}-{span.end - 1}"
+            else:
+                label = "[unclosed]"
+            out.append(f"{span.cell_id.ljust(width)}  {label}")
+    if entry and read_hint:
+        out += ["#", f"# best entry:  {rel}:{entry}:start", f"# read with:   {read_hint}"]
+    total, covered = coverage_from_insertions(lines, insertions)
+    unclaimed = total - covered
+    if unclaimed > 0:
+        out.append(f"unclaimed: {unclaimed} lines")
+    return "\n".join(out) + "\n"
+# %% [func:format_cell_list:end]
+
+
 # %% [func:cell_list_report:start]
 def cell_list_report(target: Path, filename: str) -> str:
     """`--get-cell-list FILE`: the cells in one supported file, with a suggested entry."""
@@ -662,31 +697,32 @@ def cell_list_report(target: Path, filename: str) -> str:
     got = _file_cells(full)
     if got is None:
         raise ValueError(f"{full.name} could not be read or parsed (syntax error or missing grammar?)")
-    lines, spans = got
+    lines, _spans = got
     try:
         rel = full.relative_to(root).as_posix()
     except ValueError:
         rel = full.name
     lang = get_language_spec(full)
-    lang_suffix = f" [{lang.name}]" if lang and lang.ts_module else ""
-    out = [
-        f"# CELLS: {rel} — {len(spans)} cell(s){lang_suffix}",
-        "# (line spans are into the source without CellSmith markers)",
-        "#",
-    ]
-    if spans:
-        width = max(len(cid) for cid, _, _ in spans)
-        for cid, start, end in sorted(spans, key=lambda span: span[1]):
-            out.append(f"#   {cid.ljust(width)}  L{start:>4}-{end - 1:<4}  {_cell_label(lines, start, end)}")
-        entry = _entry_cell_for_file(full)
-        out += ["#"]
-        if entry:
-            depth = 1 if ext in (".yaml", ".yml") else 2
-            out.append(f"# best entry:  {rel}:{entry}:start")
-            out.append(f'# read with:   cellsmith read --entry "{rel}:{entry}:start" --trace-depth {depth} {display_root}')
-        else:
-            out.append("# best entry:  none found (no module-level cells)")
-    return "\n".join(out) + "\n"
+    lang_name = lang.name if lang and lang.ts_module else None
+    entry = _entry_cell_for_file(full)
+    read_hint = None
+    if entry:
+        depth = 1 if ext in (".yaml", ".yml") else 2
+        read_hint = (
+            f'cellsmith read --entry "{rel}:{entry}:start" --trace-depth {depth} {display_root}'
+        )
+    try:
+        insertions = plan_insertions(lines, ext)
+    except (SyntaxError, RuntimeError) as err:
+        raise ValueError(f"{full.name} could not be read or parsed ({err})") from err
+    return format_cell_list(
+        rel,
+        lines,
+        insertions,
+        lang_name=lang_name,
+        entry=entry,
+        read_hint=read_hint,
+    )
 # %% [func:cell_list_report:end]
 
 
@@ -817,6 +853,7 @@ def file_contents_report(target: Path, filename: str) -> str:
 # %% [module:init:3:start]
 __all__ = [
     "start_cell_report",
+    "format_cell_list",
     "cell_list_report",
     "tree_report",
     "file_contents_report",

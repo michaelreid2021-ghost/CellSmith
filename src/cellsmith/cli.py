@@ -344,6 +344,10 @@ def main() -> None:
         '--test-python', type=Path, default=None,
         help='Optional Python interpreter for pytest runs (defaults to workspace .venv or current interpreter)',
     )
+    mcp_parser.add_argument(
+        '--bug-report-dir', type=Path, default=None,
+        help='Directory for cellsmith_bug_report Markdown files (default: ~/.cellsmith/bug_reports)',
+    )
 
     la_parser = subparsers.add_parser(
         'logic-app', help='Logic App JSON <-> Numbered YAML DAG Converter (legacy CLI)'
@@ -384,6 +388,7 @@ def main() -> None:
             allow_custom_smoke_test=args.allow_custom_smoke_test,
             allow_test=not args.no_test,
             test_python=args.test_python,
+            bug_report_dir=args.bug_report_dir,
         )
         return
 
