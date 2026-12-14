@@ -14,6 +14,6 @@
 #
 # NEXT STEPS (Choose ONE):
 # 1. PATCH: If the code requiring modification is fully visible, generate your JSON patch.
-# 2. SHIFT: If the required code is missing or truncated, execute `CellRead` with a new `entry`.
-# 3. REFINE: If the context is too noisy, execute `CellRead` with `trace_exclude_paths`.
+# 2. SHIFT: If the required code is missing or truncated, call cellsmith_read with a new bare `entry`.
+# 3. REFINE: If the context is too noisy, call cellsmith_read with `trace_exclude_paths`.
 # %% [ai_schema:end]

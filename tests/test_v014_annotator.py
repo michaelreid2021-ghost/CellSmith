@@ -159,6 +159,45 @@ def test_multiline_class_end_marker_follows_the_method(tmp_path: Path):
     assert method_end < class_brace < class_end
 
 
+def test_tsx_multiple_bare_ampersands_pass_validation_without_editing_the_file(tmp_path: Path):
+    samples = {
+        "many.tsx": "export const X = () => <div>Branch & Send & More</div>;\n",
+        "siblings.tsx": "export const X = () => (<div>A & B</div>);\nexport const Y = () => <span>C & D & E</span>;\n",
+        "nested.tsx": (
+            "export function Banner() {\n"
+            "  return (\n"
+            "    <div>\n"
+            "      Branch & Send\n"
+            "      <span>C & D</span>\n"
+            "      E & F\n"
+            "    </div>\n"
+            "  );\n"
+            "}\n"
+        ),
+        "expr.tsx": "export const X = () => <div>{a & b} and {c && d}</div>;\n",
+        "bitwise.ts": "export const mask = (a: number, b: number) => a & b;\n",
+        "Banner.jsx": "export function Badge() {\n  return <button>Branch & Send & More</button>;\n}\n",
+    }
+    for name, source in samples.items():
+        path = tmp_path / name
+        path.write_text(source, encoding="utf-8")
+        before = path.read_bytes()
+        assert validate_syntax_for_language(path, source) is None, name
+        assert path.read_bytes() == before
+        assert source == path.read_text(encoding="utf-8")
+
+    broken_tag = tmp_path / "open.tsx"
+    broken_src = "export function Banner() {\n  return <button>Branch & Send & More</button;\n}\n"
+    broken_tag.write_text(broken_src, encoding="utf-8")
+    assert validate_syntax_for_language(broken_tag, broken_src) is not None
+    assert broken_tag.read_text(encoding="utf-8") == broken_src
+
+    broken_ts = tmp_path / "bad.ts"
+    bad = "export function Banner( {\n  return 1\n}\n"
+    broken_ts.write_text(bad, encoding="utf-8")
+    assert validate_syntax_for_language(broken_ts, bad) is not None
+
+
 def test_tsx_bare_ampersand_passes_and_broken_jsx_fails(tmp_path: Path):
     ok = tmp_path / "Banner.tsx"
     ok.write_text(AMP_TSX, encoding="utf-8")

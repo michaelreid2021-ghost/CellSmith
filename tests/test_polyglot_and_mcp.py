@@ -98,7 +98,8 @@ def test_tsx_annotate_survey_graph_and_patch_roundtrip(tmp_path: Path):
     assert "func:onClick" not in annotated_text
 
     start_cells = server.call_tool("cellsmith_survey", {"mode": "start_cells"})
-    assert "frontend/src/App.tsx:func:App:start" in start_cells
+    assert "frontend/src/App.tsx:func:App" in start_cells
+    assert "frontend/src/App.tsx:func:App:start" not in start_cells
 
     toc = server.call_tool("cellsmith_survey", {"mode": "cell_list", "filename": "frontend/src/App.tsx"})
     assert "[tsx]" in toc

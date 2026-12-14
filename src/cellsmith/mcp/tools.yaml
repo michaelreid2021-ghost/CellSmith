@@ -35,8 +35,9 @@ tools:
       Returns full patchable code along the call trace (outer docstrings
       stripped), AST skeletons with docstrings one or more hops out, and
       laconic background summaries. Supports indexed source cells
-      ('src/app.py:func:main:start', 'frontend/src/App.tsx:func:App:start')
-      and YAML files ('config.yaml' or 'config.yaml:top:key:start').
+      ('src/app.py:func:main', 'frontend/src/App.tsx:func:App')
+      and YAML files ('config.yaml' or 'config.yaml:top:key'). A bare id is the
+      whole cell; ':start' and ':end' are accepted and mean the same span.
       If a cell shows [TRACE_TRUNCATED], re-read with a closer entry or
       trace_exclude_paths.
     inputSchema:
@@ -44,7 +45,7 @@ tools:
       properties:
         entry:
           type: string
-          description: Focal cell key (e.g. 'src/app.py:func:main:start') or YAML path (e.g. 'config.yaml').
+          description: "Focal cell. Bare id (e.g. 'src/app.py:func:main', 'frontend/src/App.tsx:func:App', 'config.yaml:top:key') reads the whole cell. ':start' and ':end' are optional and mean the same span. A YAML path alone (e.g. 'config.yaml') reads its first substantive cell."
         trace_depth:
           type: integer
           default: 1

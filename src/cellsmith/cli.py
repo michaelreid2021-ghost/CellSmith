@@ -176,7 +176,7 @@ def main() -> None:
         help='Project root to index',
     )
     read_parser.add_argument(
-        '--entry', help='Focal cell, e.g. app.py:func:process:start'
+        '--entry', help='Focal cell, e.g. app.py:func:process (bare id; :start and :end also work)'
     )
     read_parser.add_argument(
         '--trace-depth', type=int, default=1, help='Call-graph hops rendered in full'

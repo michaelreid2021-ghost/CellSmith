@@ -591,12 +591,12 @@ def start_cell_report(target: Path) -> str:
     if resolved:
         out = [f"# START CELLS: {len(resolved)} candidate(s) for {display}, most probable first", "#"]
         for i, candidate in enumerate(resolved, 1):
-            out.append(f"#   {i}. {candidate.cell}:start")
+            out.append(f"#   {i}. {candidate.cell}")
             out.append(f"#        source: {candidate.source}")
             if candidate.note:
                 out.append(f"#        note:   {candidate.note}")
         top = resolved[0]
-        out += ["#", f'# read with:  cellsmith read --entry "{top.cell}:start" --trace-depth 2 {display}']
+        out += ["#", f'# read with:  cellsmith read --entry "{top.cell}" --trace-depth 2 {display}']
         unresolved = [c for c in merged.values() if not c.cell]
         if unresolved:
             out.append(f"# ({len(unresolved)} declared but unresolved:")
@@ -634,7 +634,7 @@ def start_cell_report(target: Path) -> str:
     out += [
         "#",
         f"# Next:  cellsmith read --get-cell-list <file> {display}    # list a file's cells",
-        f'#        cellsmith read --entry "<file>:<cell>:start" --trace-depth 2 {display}',
+        f'#        cellsmith read --entry "<file>:<cell>" --trace-depth 2 {display}',
     ]
     return "\n".join(out) + "\n"
 # %% [func:start_cell_report:end]
@@ -666,7 +666,7 @@ def format_cell_list(
                 label = "[unclosed]"
             out.append(f"{span.cell_id.ljust(width)}  {label}")
     if entry and read_hint:
-        out += ["#", f"# best entry:  {rel}:{entry}:start", f"# read with:   {read_hint}"]
+        out += ["#", f"# best entry:  {rel}:{entry}", f"# read with:   {read_hint}"]
     total, covered = coverage_from_insertions(lines, insertions)
     unclaimed = total - covered
     if unclaimed > 0:
@@ -709,7 +709,7 @@ def cell_list_report(target: Path, filename: str) -> str:
     if entry:
         depth = 1 if ext in (".yaml", ".yml") else 2
         read_hint = (
-            f'cellsmith read --entry "{rel}:{entry}:start" --trace-depth {depth} {display_root}'
+            f'cellsmith read --entry "{rel}:{entry}" --trace-depth {depth} {display_root}'
         )
     try:
         insertions = plan_insertions(lines, ext)
@@ -829,7 +829,7 @@ def file_contents_report(target: Path, filename: str) -> str:
         ]
         if entry:
             out.append(
-                f'#   cellsmith read --entry "{rel}:{entry}:start" --trace-depth 2 {display_root}    # read a slice'
+                f'#   cellsmith read --entry "{rel}:{entry}" --trace-depth 2 {display_root}    # read a slice'
             )
         out.append("# Raw contents are only served for unsupported file types.")
         return "\n".join(out) + "\n"

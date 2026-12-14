@@ -44,7 +44,7 @@ cellsmith status
     {
       "filename": "path/to/file.py",
       "revision_type": "CELL_PATCH",
-      "cell_id": "method:UserService.validate:start",
+      "cell_id": "method:UserService.validate",
       "code_content": "# %% [method:UserService.validate:start]\n    def validate(self, token: str) -> bool:\n        return bool(token and token.strip())\n# %% [method:UserService.validate:end]\n"
     }
   ],
@@ -89,13 +89,13 @@ Tool selection (pick the laconic one):
   after that method's `:end` and inside the class. If a symbol already
   exists in that scope, use `CELL_PATCH` rather than `CELL_CREATE`.
 - **Nested (inner) functions:** nested helpers receive lexically qualified
-  markers (`func:outer.inner:start`, `method:Cls.x.helper:start`) and can be
+  markers (`func:outer.inner`, `method:Cls.x.helper`) and can be
   patched directly. Still prefer module-level functions or private methods
   unless a true closure over local state is required.
 - **Decorators belong inside the cell:** `@property`, `@classmethod`,
   `@dataclass`, etc. sit inside `:start`..`:end` (only ephemeral `@focal_trace`
   sits outside). Property accessors are disambiguated as `.setter` / `.deleter`.
-- **`__init__` is a normal method cell:** `method:Cls.__init__:start`.
+- **`__init__` is a normal method cell:** `method:Cls.__init__`.
 - **Transactional per-file execution:** Each existing file is snapshotted once
   into `.cellsmith/baselines/<tx_id>/` before edits begin. If a revision fails
   syntax validation mid-file, valid earlier revisions on that file stay intact
@@ -157,7 +157,7 @@ func:request    L40-53
 const:api       L62-130
 ```
 
-`:start` / `:end` are not repeated on those rows. `[unclosed]` appears only when
+The suggested `best entry` is a bare id too (`auth.py:func:login`). `:start` and `:end` are optional on read and patch and mean that same cell. `[unclosed]` appears only when
 a marker pair is missing its end. If any non-blank line is outside every cell,
 the report ends with `unclaimed: N lines`. That line is the trigger to call
 `cellsmith_bug_report` (category `unclaimed_code`) with a structural description
@@ -173,7 +173,7 @@ skeletons beyond it, and one-line summaries in the far background.
 ```json
 {
   "read_request": {
-    "entry": "api/routes.py:func:process_payment:start",
+    "entry": "api/routes.py:func:process_payment",
     "trace_depth": 2,
     "trace_type": "branching",
     "ast_layers": 2,
@@ -192,7 +192,7 @@ cellsmith read read_request.json .
 
 | Field | Required | Notes |
 |---|---|---|
-| `entry` | yes | Focal cell. `file.py:func:name`, with or without `:start` |
+| `entry` | yes | Bare cell id, `file.py:func:name`. `:start` and `:end` are optional and select the same span |
 | `trace_depth` | no | Call-graph hops rendered at full fidelity. Default `1` |
 | `trace_type` | no | `linear` \| `branching` \| `loops` \| `all`. Default `linear` |
 | `ast_layers` | no | Layers past the trace rendered as signature + docstring. Default `1` |

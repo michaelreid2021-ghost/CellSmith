@@ -35,7 +35,21 @@ def test_cell_list_clean_snapshot_uses_bare_ids(tmp_path: Path):
     assert ":end" not in "\n".join(rows)
     assert "[unclosed]" not in report
     assert "unclaimed:" not in report
-    assert "# best entry:  mod.py:func:hello:start" in report
+    assert "# best entry:  mod.py:func:hello\n" in report
+    assert "func:hello:start" not in report
+    assert '--entry "mod.py:func:hello"' in report
+
+
+def test_read_accepts_bare_cell_ids(tmp_path: Path):
+    from cellsmith.annotator import annotate_file
+
+    (tmp_path / "mod.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    annotate_file(tmp_path / "mod.py", force=True)
+    server = CellSmithMCPServer(tmp_path, auto_smoke_help=False)
+    for entry in ("mod.py:func:hello", "mod.py:func:hello:start", "mod.py:func:hello:end"):
+        sliced = server.call_tool("cellsmith_read", {"entry": entry, "trace_depth": 0})
+        assert "def hello" in sliced, entry
+        assert not sliced.startswith("STATUS: 404"), sliced
 
 
 def test_cell_list_unclosed_and_gapped_snapshots():

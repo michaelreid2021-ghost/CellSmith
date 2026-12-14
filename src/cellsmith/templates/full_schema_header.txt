@@ -15,7 +15,7 @@
 #     {
 #       "filename": "path/to/this/file.py",  # Or .yaml
 #       "revision_type": "CELL_PATCH",  # Or "REPLACE", "CELL_CREATE", "FILE_CREATE", "FILE_MOVE"
-#       "cell_id": "func:my_function:start",  # Match an exact marker (e.g. 'imports', 'func:x:start', 'method:Cls.x:start')
+#       "cell_id": "func:my_function",  # Bare id. ':start' is optional and means the same cell.
 #       "code_content": "# %% [func:my_function:start]\ndef my_function():\n    pass\n# %% [func:my_function:end]\n"
 #     }
 #   ],
